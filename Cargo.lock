@@ -1801,6 +1801,7 @@ dependencies = [
  "hex",
  "image",
  "jpeg-decoder",
+ "libc",
  "libdeflater",
  "liblzma",
  "protobuf",

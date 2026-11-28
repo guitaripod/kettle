@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 
 const MAX_TEXTURES: usize = 360;
-const DECODE_THREADS: usize = 3;
+const MAX_DECODE_THREADS: usize = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -44,22 +44,19 @@ impl Art {
     pub fn new(ctx: &Context, steam_root: Option<PathBuf>) -> Self {
         let queue: Arc<(Mutex<Vec<Request>>, Condvar)> = Arc::default();
         let (tx, results) = channel();
-        let http = reqwest::blocking::Client::builder()
-            .timeout(std::time::Duration::from_secs(20))
-            .build()
-            .ok();
-        for i in 0..DECODE_THREADS {
-            let (queue, tx, ctx, root, http) = (queue.clone(), tx.clone(), ctx.clone(), steam_root.clone(), http.clone());
+        let threads = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(2, MAX_DECODE_THREADS);
+        for i in 0..threads {
+            let (queue, tx, ctx, root) = (queue.clone(), tx.clone(), ctx.clone(), steam_root.clone());
             std::thread::Builder::new()
                 .name(format!("kettle-art-{i}"))
-                .spawn(move || worker(&queue, &tx, &ctx, root.as_deref(), http.as_ref()))
+                .spawn(move || worker(&queue, &tx, &ctx, root.as_deref()))
                 .expect("spawn art worker");
         }
         Self { slots: HashMap::new(), frame: 0, queue, results }
     }
 
     /// Uploads finished decodes and evicts textures not drawn recently; call once per frame.
-    pub fn begin_frame(&mut self, ctx: &Context) {
+    pub fn begin_frame(&mut self, ctx: &Context) -> usize {
         self.frame += 1;
         let mut uploaded = 0;
         while let Ok((key, image)) = self.results.try_recv() {
@@ -92,6 +89,7 @@ impl Art {
                 self.slots.remove(&key);
             }
         }
+        uploaded
     }
 
     /// Returns the texture if ready; otherwise queues it and returns `None` until it arrives.
@@ -140,7 +138,6 @@ fn worker(
     tx: &Sender<(Key, Option<ColorImage>)>,
     ctx: &Context,
     steam_root: Option<&std::path::Path>,
-    http: Option<&reqwest::blocking::Client>,
 ) {
     let steam = steam_root.map(|r| SteamInstall::at(r.to_path_buf()));
     loop {
@@ -152,12 +149,25 @@ fn worker(
             }
             q.pop().unwrap()
         };
-        let image = thumbnail(steam.as_ref(), http, &req);
+        let image = thumbnail(steam.as_ref(), &req);
         if tx.send((req.key, image)).is_err() {
             return;
         }
         ctx.request_repaint();
     }
+}
+
+/// Built on first use: loading TLS roots costs ~10 ms, and most covers never touch the network.
+fn http() -> Option<&'static reqwest::blocking::Client> {
+    static CLIENT: std::sync::OnceLock<Option<reqwest::blocking::Client>> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::blocking::Client::builder()
+                .timeout(std::time::Duration::from_secs(20))
+                .build()
+                .ok()
+        })
+        .as_ref()
 }
 
 /// Widths snap to 64 px steps so resizing the window reuses thumbnails instead of decoding again.
@@ -175,7 +185,7 @@ fn thumb_path(req: &Request, asset: &str, width: u32) -> PathBuf {
 
 /// Serves a cover from the QOI thumbnail cache (~20x faster than decoding the source), building
 /// the thumbnail from the full image the first time.
-fn thumbnail(steam: Option<&SteamInstall>, http: Option<&reqwest::blocking::Client>, req: &Request) -> Option<ColorImage> {
+fn thumbnail(steam: Option<&SteamInstall>, req: &Request) -> Option<ColorImage> {
     let width = snap_width(req.max_width);
     let assets = [Some(req.asset.as_str()), req.fallback.as_deref()];
     for asset in assets.into_iter().flatten() {
@@ -185,7 +195,7 @@ fn thumbnail(steam: Option<&SteamInstall>, http: Option<&reqwest::blocking::Clie
         {
             return Some(ColorImage::from_rgba_unmultiplied([header.width as usize, header.height as usize], &rgba));
         }
-        let Some(bytes) = load(steam, http, req.key.0, asset) else { continue };
+        let Some(bytes) = load(steam, true, req.key.0, asset) else { continue };
         let image = decode(&bytes, width)?;
         let rgba: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
         if let Ok(encoded) = qoi::encode_to_vec(&rgba, image.size[0] as u32, image.size[1] as u32) {
@@ -200,7 +210,7 @@ fn thumbnail(steam: Option<&SteamInstall>, http: Option<&reqwest::blocking::Clie
 }
 
 /// Reads artwork from Steam's own cache, then kettle's, then the Steam CDN (saving what it fetched).
-pub(crate) fn load(steam: Option<&SteamInstall>, http: Option<&reqwest::blocking::Client>, appid: u32, asset: &str) -> Option<Vec<u8>> {
+pub(crate) fn load(steam: Option<&SteamInstall>, network: bool, appid: u32, asset: &str) -> Option<Vec<u8>> {
     if let Some(steam) = steam {
         let direct = steam.root.join(format!("appcache/librarycache/{appid}/{asset}"));
         if let Ok(b) = std::fs::read(&direct) {
@@ -217,7 +227,10 @@ pub(crate) fn load(steam: Option<&SteamInstall>, http: Option<&reqwest::blocking
     if let Ok(b) = std::fs::read(&cached) {
         return (!b.is_empty()).then_some(b);
     }
-    let res = http?.get(art_url(appid, asset)).send().ok()?;
+    if !network {
+        return None;
+    }
+    let res = http()?.get(art_url(appid, asset)).send().ok()?;
     if res.status().as_u16() == 404 {
         let _ = std::fs::create_dir_all(cached.parent()?);
         let _ = std::fs::write(&cached, b"");

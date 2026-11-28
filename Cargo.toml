@@ -19,6 +19,7 @@ futures-util = "0.3.34"
 hex = "0.4.3"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 jpeg-decoder = { version = "0.3", default-features = false }
+libc = "0.2.191"
 libdeflater = "1.26.1"
 liblzma = { version = "0.4.9", features = ["static"] }
 protobuf = "=3.5.1"

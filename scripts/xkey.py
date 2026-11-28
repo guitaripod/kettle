@@ -1,5 +1,6 @@
 """Sends key presses to an X display through XTest, for driving headless UI tests."""
 import ctypes
+import os
 import sys
 import time
 
@@ -61,12 +62,26 @@ def main():
     display = x11.XOpenDisplay(sys.argv[1].encode())
     if not display:
         sys.exit("cannot open display")
-    focus_top_window(display)
+    if not os.environ.get("XKEY_NO_FOCUS"):
+        focus_top_window(display)
     for arg in sys.argv[2:]:
         if arg.startswith("click:"):
             click(display, arg[6:])
         elif arg.startswith("dclick:"):
             click(display, arg[7:], 2)
+        elif arg.startswith("wheel:"):
+            count, button = int(arg[6:]), 5
+            if count < 0:
+                count, button = -count, 4
+            for _ in range(count):
+                xtst.XTestFakeButtonEvent(display, button, 1, 0)
+                xtst.XTestFakeButtonEvent(display, button, 0, 0)
+                x11.XFlush(display)
+                time.sleep(0.016)
+        elif arg.startswith("move:"):
+            x, y = (int(v) for v in arg[5:].split(","))
+            xtst.XTestFakeMotionEvent(display, -1, x, y, 0)
+            x11.XFlush(display)
         elif arg.startswith("wait:"):
             time.sleep(float(arg[5:]))
         elif arg.startswith("type:"):

@@ -460,7 +460,9 @@ async fn download_depot(cdn: &Cdn, plan: &DepotPlan, progress: &Arc<Progress>) -
         tasks.spawn(async move {
             let _permit = permit;
             let raw = fetch_chunk(&cdn, depot, &chunk, &progress).await?;
+            let _cpu = cpu_slots().acquire().await?;
             tokio::task::spawn_blocking(move || -> Result<()> {
+                lower_thread_priority();
                 let data = process_chunk(&key, &raw, &chunk)?;
                 for &(idx, offset) in &targets {
                     let (staging, target, entry) = &files[idx];
@@ -486,6 +488,31 @@ async fn download_depot(cdn: &Cdn, plan: &DepotPlan, progress: &Arc<Progress>) -
         bail!("cancelled");
     }
     Ok(())
+}
+
+/// Decompression (LZMA above all) can eat every core, so it is capped at one core less than the
+/// machine has, leaving room for the UI or a game running alongside a download.
+fn cpu_slots() -> &'static Semaphore {
+    static SLOTS: std::sync::OnceLock<Semaphore> = std::sync::OnceLock::new();
+    SLOTS.get_or_init(|| {
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        Semaphore::new(cores.saturating_sub(1).max(1))
+    })
+}
+
+/// Renices the current worker thread to 10 once, so the scheduler favours interactive work over it.
+fn lower_thread_priority() {
+    thread_local! {
+        static DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    DONE.with(|done| {
+        if !done.get() {
+            unsafe {
+                libc::setpriority(libc::PRIO_PROCESS, libc::gettid() as libc::id_t, 10);
+            }
+            done.set(true);
+        }
+    });
 }
 
 async fn fetch_chunk(cdn: &Cdn, depot: u32, chunk: &Chunk, progress: &Progress) -> Result<Vec<u8>> {

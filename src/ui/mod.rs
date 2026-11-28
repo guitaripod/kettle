@@ -14,7 +14,16 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+/// With `KETTLE_TRACE` set, prints a start-up milestone in milliseconds since launch.
+pub fn mark(label: &str) {
+    if std::env::var_os("KETTLE_TRACE").is_some() {
+        let since = crate::STARTED.get().map_or(0.0, |s| s.elapsed().as_secs_f64() * 1000.0);
+        eprintln!("trace: {label} at {since:.1} ms");
+    }
+}
+
 pub fn run() -> anyhow::Result<()> {
+    mark("main");
     let settings = Settings::load();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -32,7 +41,12 @@ pub fn run() -> anyhow::Result<()> {
     eframe::run_native(
         "kettle",
         options,
-        Box::new(move |cc| Ok(Box::new(KettleApp::new(&cc.egui_ctx, settings)))),
+        Box::new(move |cc| {
+            mark("window and GL ready");
+            let app = KettleApp::new(&cc.egui_ctx, settings);
+            mark("app built");
+            Ok(Box::new(app))
+        }),
     )
     .map_err(|e| anyhow::anyhow!("{e}"))
 }
@@ -57,6 +71,13 @@ pub struct LoginForm {
     pub password: String,
     pub busy: bool,
     pub qr: Option<(String, Vec<bool>, usize)>,
+}
+
+#[derive(Default)]
+pub struct FrameTrace {
+    last: Option<Instant>,
+    intervals: Vec<f64>,
+    cpu: Vec<f64>,
 }
 
 pub struct KettleApp {
@@ -85,11 +106,13 @@ pub struct KettleApp {
     show_settings: bool,
     traced: u8,
     fitted: bool,
+    uploads: usize,
+    frame_trace: Option<FrameTrace>,
 }
 
 impl KettleApp {
     fn new(ctx: &egui::Context, settings: Settings) -> Self {
-        let games = library::build(SteamInstall::discover().as_ref(), &Cache::load(), None);
+        let games = replicate_for_bench(library::build(SteamInstall::discover().as_ref(), &Cache::load(), None));
         let waker_ctx = ctx.clone();
         let backend = backend::spawn(Arc::new(move || waker_ctx.request_repaint()));
         Self::with_backend(ctx, settings, backend, games)
@@ -132,6 +155,8 @@ impl KettleApp {
             show_settings: false,
             traced: 0,
             fitted: false,
+            uploads: 0,
+            frame_trace: (std::env::var("KETTLE_TRACE").as_deref() == Ok("frames")).then(FrameTrace::default),
         }
     }
 
@@ -394,8 +419,9 @@ impl KettleApp {
     }
 
     pub fn draw(&mut self, ui: &mut egui::Ui) {
+        let frame_start = Instant::now();
         let ctx = ui.ctx().clone();
-        self.art.begin_frame(&ctx);
+        self.uploads = self.art.begin_frame(&ctx);
         self.handle_keys(&ctx);
         self.refilter();
         views::top_bar(self, ui);
@@ -413,6 +439,49 @@ impl KettleApp {
         views::settings_modal(self, &ctx);
         views::toasts(self, &ctx);
         self.trace_startup();
+        if self.frame_trace.is_some() {
+            self.trace_frame(frame_start);
+        }
+    }
+
+    /// With `KETTLE_TRACE=frames`, reports frame pacing and UI CPU time for each burst of animation.
+    fn trace_frame(&mut self, started: Instant) {
+        let Some(t) = self.frame_trace.as_mut() else { return };
+        let cpu = started.elapsed().as_secs_f64() * 1000.0;
+        if let Some(prev) = t.last
+            && started.duration_since(prev) < Duration::from_millis(100)
+        {
+            let gap = started.duration_since(prev).as_secs_f64() * 1000.0;
+            if gap > 30.0 {
+                eprintln!(
+                    "slow frame: {gap:.1} ms since previous, previous ui cpu {:.2} ms, uploads now {}, pending {}",
+                    t.cpu.last().copied().unwrap_or(0.0),
+                    self.uploads,
+                    self.art.pending()
+                );
+            }
+            t.intervals.push(started.duration_since(prev).as_secs_f64() * 1000.0);
+            t.cpu.push(cpu);
+        }
+        t.last = Some(started);
+        if t.intervals.len() >= 240 {
+            let pct = |v: &mut Vec<f64>, p: f64| {
+                v.sort_by(f64::total_cmp);
+                v[((v.len() - 1) as f64 * p) as usize]
+            };
+            let (mut iv, mut cpu) = (std::mem::take(&mut t.intervals), std::mem::take(&mut t.cpu));
+            let p50 = pct(&mut iv, 0.5);
+            let late = iv.iter().filter(|&&i| i > p50 * 1.5).count();
+            eprintln!(
+                "frames: {} interval p50 {:.2} p99 {:.2} max {:.2} ms, {late} late; ui cpu p50 {:.2} p99 {:.2} ms",
+                iv.len(),
+                p50,
+                pct(&mut iv, 0.99),
+                iv[iv.len() - 1],
+                pct(&mut cpu, 0.5),
+                pct(&mut cpu, 0.99)
+            );
+        }
     }
 
     /// Maximises once on screens the default window would not fit comfortably, like the Deck's.
@@ -458,6 +527,29 @@ impl eframe::App for KettleApp {
             d.progress.cancel.store(true, Ordering::Relaxed);
         }
     }
+}
+
+/// `KETTLE_BENCH_GAMES=n` pads the library to `n` entries by repeating real ones, to profile big libraries.
+fn replicate_for_bench(real: Vec<Game>) -> Vec<Game> {
+    let Some(n) = std::env::var("KETTLE_BENCH_GAMES").ok().and_then(|v| v.parse::<usize>().ok()) else {
+        return real;
+    };
+    if real.is_empty() {
+        return real;
+    }
+    let mut games: Vec<Game> = (0..n)
+        .map(|i| {
+            let mut g = real[i % real.len()].clone();
+            if i >= real.len() {
+                g.name = format!("{} {}", g.name, i / real.len());
+                g.search_key = g.name.to_lowercase();
+                g.sort_key = g.search_key.clone();
+            }
+            g
+        })
+        .collect();
+    games.sort_by(|a, b| a.sort_key.cmp(&b.sort_key));
+    games
 }
 
 fn window_icon() -> egui::IconData {

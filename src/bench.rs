@@ -17,6 +17,7 @@ pub fn run(args: &[String]) -> Result<()> {
         Some("chunks") => chunks(),
         Some("art") => art(),
         Some("library") => library(),
+        Some("lzma") => lzma(args.get(1).context("usage: bench lzma <file.lzma> <size>")?, args.get(2).and_then(|s| s.parse().ok())),
         Some("connect") => tokio::runtime::Runtime::new()?.block_on(connect()),
         Some("thumbs") => thumbs(),
         Some("ui") => ui(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(3000)),
@@ -344,7 +345,7 @@ fn art() -> Result<()> {
     let t = Instant::now();
     for g in &games {
         let asset = g.meta.as_ref().map(|m| m.capsule.clone()).unwrap_or_else(|| "library_600x900.jpg".into());
-        if let Some(bytes) = crate::ui::art::load(steam.as_ref(), None, g.appid, &asset) {
+        if let Some(bytes) = crate::ui::art::load(steam.as_ref(), false, g.appid, &asset) {
             files.push(bytes);
         }
     }
@@ -445,5 +446,21 @@ async fn connect() -> Result<()> {
         ids.len(),
         rt.elapsed().as_secs_f64() * 1000.0
     );
+    Ok(())
+}
+
+/// Decodes a `.lzma` file with the bundled liblzma, to compare against the system `xz -d`.
+fn lzma(path: &str, size: Option<usize>) -> Result<()> {
+    let data = std::fs::read(path)?;
+    let size = size.unwrap_or(u64::from_le_bytes(data[5..13].try_into()?) as usize);
+    let mut vzip = b"VZa\0\0\0\0".to_vec();
+    vzip.extend_from_slice(&data[..5]);
+    vzip.extend_from_slice(&data[13..]);
+    vzip.extend_from_slice(&0u32.to_le_bytes());
+    vzip.extend_from_slice(&(size as u32).to_le_bytes());
+    vzip.extend_from_slice(b"zv");
+    let t = Instant::now();
+    let out = depot::decompress(&vzip, size)?;
+    println!("{} MB in {:.0} ms: {:.1} MB/s", out.len() >> 20, t.elapsed().as_secs_f64() * 1000.0, mbps(out.len() as u64, t.elapsed()));
     Ok(())
 }
