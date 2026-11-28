@@ -148,16 +148,45 @@ fn read_u32(cur: &mut Cursor<&[u8]>) -> Result<u32> {
     Ok(u32::from_le_bytes(b))
 }
 
+/// Reads the single entry of a zip via its central directory, which holds the sizes even when the
+/// local header defers them to a data descriptor.
 fn unzip_single(bytes: &[u8]) -> Result<Vec<u8>> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
-    let mut file = archive.by_index(0)?;
-    let mut out = Vec::with_capacity(file.size() as usize);
-    file.read_to_end(&mut out)?;
-    Ok(out)
+    let eocd = bytes
+        .windows(4)
+        .rposition(|w| w == b"PK\x05\x06")
+        .context("no end of central directory")?;
+    let u16_at = |o: usize| -> Result<usize> {
+        Ok(u16::from_le_bytes(bytes.get(o..o + 2).context("truncated zip")?.try_into()?) as usize)
+    };
+    let u32_at = |o: usize| -> Result<usize> {
+        Ok(u32::from_le_bytes(bytes.get(o..o + 4).context("truncated zip")?.try_into()?) as usize)
+    };
+    let cd = u32_at(eocd + 16)?;
+    ensure!(bytes.get(cd..cd + 4) == Some(b"PK\x01\x02"), "bad central directory");
+    let method = u16_at(cd + 10)?;
+    let compressed = u32_at(cd + 20)?;
+    let size = u32_at(cd + 24)?;
+    let local = u32_at(cd + 42)?;
+    let start = local + 30 + u16_at(local + 26)? + u16_at(local + 28)?;
+    let body = bytes.get(start..start + compressed).context("zip entry overruns archive")?;
+    match method {
+        0 => Ok(body.to_vec()),
+        8 => INFLATER.with(|d| {
+            let mut out = vec![0u8; size];
+            let n = d
+                .borrow_mut()
+                .deflate_decompress(body, &mut out)
+                .map_err(|e| anyhow::anyhow!("inflate: {e:?}"))?;
+            out.truncate(n);
+            Ok(out)
+        }),
+        other => bail!("zip method {other} unsupported"),
+    }
 }
 
 fn decrypt_name(key: &DepotKey, b64: &str) -> Result<String> {
-    let data = base64::engine::general_purpose::STANDARD.decode(b64.trim())?;
+    let compact: String = b64.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    let data = base64::engine::general_purpose::STANDARD.decode(compact)?;
     let plain = symmetric_decrypt(key, &data)?;
     let end = plain.iter().position(|&b| b == 0).unwrap_or(plain.len());
     Ok(String::from_utf8_lossy(&plain[..end]).into_owned())
@@ -192,45 +221,80 @@ pub fn process_chunk(key: &DepotKey, data: &[u8], chunk: &Chunk) -> Result<Vec<u
     Ok(out)
 }
 
-fn decompress(data: &[u8], expected: usize) -> Result<Vec<u8>> {
+pub fn decompress(data: &[u8], expected: usize) -> Result<Vec<u8>> {
     if data.starts_with(b"VSZa") {
         ensure!(data.len() > 8 + 15, "VZstd chunk too short");
         let body = &data[8..data.len() - 15];
-        let mut out = Vec::with_capacity(expected);
-        zstd::stream::copy_decode(body, &mut out)?;
-        Ok(out)
+        Ok(zstd::bulk::decompress(body, expected)?)
     } else if data.starts_with(b"VZa") {
         ensure!(data.len() > 7 + 5 + 10, "VZip chunk too short");
-        let footer = &data[data.len() - 10..];
-        let size = u32::from_le_bytes(footer[4..8].try_into()?) as u64;
-        let mut stream = Vec::with_capacity(data.len() + 8);
-        stream.extend_from_slice(&data[7..12]);
-        stream.extend_from_slice(&size.to_le_bytes());
-        stream.extend_from_slice(&data[12..data.len() - 10]);
-        let mut out = Vec::with_capacity(expected);
-        lzma_rs::lzma_decompress(&mut Cursor::new(stream), &mut out)
-            .map_err(|e| anyhow::anyhow!("lzma: {e:?}"))?;
-        Ok(out)
+        vzip(data, expected)
     } else if data.starts_with(b"PK\x03\x04") {
-        unzip_single(data)
+        unzip_single(data).or_else(|_| pkzip(data, expected))
     } else {
         bail!("unknown chunk compression {:02x?}", &data[..4.min(data.len())])
     }
 }
 
+/// Valve's LZMA wrapper: rebuilt into a classic `.lzma` stream for liblzma, which is ~5x faster than pure Rust.
+fn vzip(data: &[u8], expected: usize) -> Result<Vec<u8>> {
+    let footer = &data[data.len() - 10..];
+    let size = u32::from_le_bytes(footer[4..8].try_into()?) as u64;
+    let mut stream = Vec::with_capacity(data.len() + 8);
+    stream.extend_from_slice(&data[7..12]);
+    stream.extend_from_slice(&size.to_le_bytes());
+    stream.extend_from_slice(&data[12..data.len() - 10]);
+    let mut decoder = liblzma::stream::Stream::new_lzma_decoder(u64::MAX)?;
+    let mut out = Vec::with_capacity(expected.max(size as usize));
+    let mut consumed = 0;
+    loop {
+        let before = decoder.total_in();
+        let status = decoder.process_vec(&stream[consumed..], &mut out, liblzma::stream::Action::Finish)?;
+        consumed += (decoder.total_in() - before) as usize;
+        if status == liblzma::stream::Status::StreamEnd || out.len() >= size as usize {
+            break;
+        }
+        if out.len() == out.capacity() {
+            out.reserve(64 * 1024);
+        } else if decoder.total_in() == before {
+            bail!("lzma stream stalled");
+        }
+    }
+    Ok(out)
+}
+
+/// A one-entry zip: parse the local header ourselves and inflate the whole buffer with libdeflate.
+fn pkzip(data: &[u8], expected: usize) -> Result<Vec<u8>> {
+    ensure!(data.len() >= 30, "zip chunk too short");
+    let u16_at = |o: usize| u16::from_le_bytes([data[o], data[o + 1]]) as usize;
+    let method = u16_at(8);
+    let start = 30 + u16_at(26) + u16_at(28);
+    ensure!(start <= data.len(), "zip header overruns chunk");
+    let body = &data[start..];
+    match method {
+        0 => Ok(body[..expected.min(body.len())].to_vec()),
+        8 => INFLATER.with(|d| {
+            let mut out = vec![0u8; expected];
+            let n = d
+                .borrow_mut()
+                .deflate_decompress(body, &mut out)
+                .map_err(|e| anyhow::anyhow!("inflate: {e:?}"))?;
+            out.truncate(n);
+            Ok(out)
+        }),
+        other => bail!("zip method {other} unsupported"),
+    }
+}
+
+thread_local! {
+    static INFLATER: std::cell::RefCell<libdeflater::Decompressor> = std::cell::RefCell::new(libdeflater::Decompressor::new());
+}
+
 /// Adler-32 seeded with zero instead of one, which is what Steam stores per chunk.
 pub fn adler32_zero(data: &[u8]) -> u32 {
-    const MOD: u32 = 65521;
-    let (mut a, mut b) = (0u32, 0u32);
-    for block in data.chunks(5552) {
-        for &byte in block {
-            a += byte as u32;
-            b += a;
-        }
-        a %= MOD;
-        b %= MOD;
-    }
-    (b << 16) | a
+    let mut a = simd_adler32::Adler32::from_checksum(0);
+    a.write(data);
+    a.finish()
 }
 
 #[cfg(test)]

@@ -43,6 +43,7 @@ pub fn run(args: &[String]) -> Result<()> {
             println!("cwd {}", cmd.get_current_dir().map(|p| p.display().to_string()).unwrap_or_default());
             println!("{} {:?}", cmd.get_program().to_string_lossy(), cmd.get_args().collect::<Vec<_>>());
         }
+        Some("bench") => crate::bench::run(&args[1..])?,
         Some("--version" | "-V") => println!("kettle {}", env!("CARGO_PKG_VERSION")),
         Some("qr") => {
             rt.block_on(async {

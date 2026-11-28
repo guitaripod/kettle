@@ -1,4 +1,5 @@
 mod backend;
+mod bench;
 mod cli;
 mod depot;
 mod launch;
