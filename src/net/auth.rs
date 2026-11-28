@@ -185,21 +185,30 @@ pub async fn password_login(
         let mut message = String::new();
         let mut buf = [0u8; 256];
         loop {
-            let n = tokio::io::AsyncReadExt::read(&mut lines, &mut buf).await.unwrap_or(0);
+            let n = tokio::io::AsyncReadExt::read(&mut lines, &mut buf)
+                .await
+                .unwrap_or(0);
             if n == 0 {
                 break;
             }
             message.push_str(&String::from_utf8_lossy(&buf[..n]));
             let (tx, mut rx) = mpsc::channel(1);
             if prompts
-                .send(GuardPrompt { message: std::mem::take(&mut message), reply: tx })
+                .send(GuardPrompt {
+                    message: std::mem::take(&mut message),
+                    reply: tx,
+                })
                 .await
                 .is_err()
             {
                 break;
             }
             let code = rx.recv().await.unwrap_or_default();
-            if ui_in.write_all(format!("{code}\n").as_bytes()).await.is_err() {
+            if ui_in
+                .write_all(format!("{code}\n").as_bytes())
+                .await
+                .is_err()
+            {
                 break;
             }
         }
@@ -212,7 +221,10 @@ pub async fn password_login(
     let conn = result.map_err(|e| anyhow::anyhow!("{e}"))?;
     let session = SavedSession {
         account: account.to_string(),
-        refresh_token: conn.access_token().context("Steam returned no token")?.to_string(),
+        refresh_token: conn
+            .access_token()
+            .context("Steam returned no token")?
+            .to_string(),
         steam_id: u64::from(conn.steam_id()),
     };
     Ok((conn, session))

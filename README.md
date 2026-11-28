@@ -1,5 +1,7 @@
 # kettle
 
+> **Alpha.** The library, downloader and launcher work; expect rough edges. Steam still has to run in the background for games that use Steam DRM, achievements or multiplayer.
+
 A lean, native Steam library client for Linux, written in Rust. I built it because the official client's web UI crawls on the Steam Deck's desktop mode. kettle opens instantly, idles at 0% CPU and draws with OpenGL through egui.
 
 ## What it does
@@ -10,6 +12,17 @@ A lean, native Steam library client for Linux, written in Rust. I built it becau
 - **Sign in**: scan a QR code with the Steam Mobile App, or use account name and password with Steam Guard. kettle stores only Steam's refresh token (`~/.local/share/kettle/session.json`, mode 600), never the password.
 
 ## Install
+
+Download the latest `kettle-*-x86_64-linux.tar.gz` from Releases, then:
+
+```sh
+tar xf kettle-*-x86_64-linux.tar.gz
+kettle-*-x86_64-linux/install.sh
+```
+
+That puts `kettle` in `~/.local/bin` and adds it to your app menu. The binary runs on any x86_64 distro with glibc 2.35 or newer, including SteamOS.
+
+### From source
 
 ```sh
 scripts/install.sh

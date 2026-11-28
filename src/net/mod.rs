@@ -36,7 +36,9 @@ struct DirectoryInner {
 }
 
 fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Connection managers ordered by measured latency, ranked once a day and cached.
@@ -45,17 +47,26 @@ fn now() -> u64 {
 /// that round trip on every request; racing TCP handshakes picks the nearest one instead.
 pub async fn servers() -> Result<ServerList> {
     let path = paths::cache().join("cm.json");
-    let cached: Option<CachedList> = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let cached: Option<CachedList> = std::fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok());
     let list = match cached {
         Some(c) if now().saturating_sub(c.fetched) < LIST_MAX_AGE && !c.ws.is_empty() => c,
         _ => {
-            let lists = futures_util::future::join_all(REGION_CELLS.iter().map(|cell| async move {
-                let url = format!("https://api.steampowered.com/ISteamDirectory/GetCMList/v1/?cellid={cell}");
-                let dir: Directory = reqwest::get(url).await.ok()?.json().await.ok()?;
-                Some(dir.response)
-            }))
-            .await;
-            let mut fresh = CachedList { fetched: now(), tcp: Vec::new(), ws: Vec::new() };
+            let lists =
+                futures_util::future::join_all(REGION_CELLS.iter().map(|cell| async move {
+                    let url = format!(
+                        "https://api.steampowered.com/ISteamDirectory/GetCMList/v1/?cellid={cell}"
+                    );
+                    let dir: Directory = reqwest::get(url).await.ok()?.json().await.ok()?;
+                    Some(dir.response)
+                }))
+                .await;
+            let mut fresh = CachedList {
+                fetched: now(),
+                tcp: Vec::new(),
+                ws: Vec::new(),
+            };
             for l in lists.into_iter().flatten() {
                 fresh.tcp.extend(l.serverlist);
                 fresh.ws.extend(l.serverlist_websockets);
@@ -79,8 +90,17 @@ pub async fn servers() -> Result<ServerList> {
 
 /// Interleaves hosts so the probed prefix samples every region rather than one region's ports.
 fn spread_by_region(hosts: Vec<String>) -> Vec<String> {
-    let region = |h: &str| h.split('.').next().unwrap_or("").rsplit('-').next().unwrap_or("").to_string();
-    let mut groups: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+    let region = |h: &str| {
+        h.split('.')
+            .next()
+            .unwrap_or("")
+            .rsplit('-')
+            .next()
+            .unwrap_or("")
+            .to_string()
+    };
+    let mut groups: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
     for h in hosts {
         groups.entry(region(&h)).or_default().push(h);
     }
@@ -109,7 +129,9 @@ async fn rank_by_latency(hosts: Vec<String>, probe: usize, limit: Duration) -> V
         let mut best = None;
         for _ in 0..2 {
             let started = Instant::now();
-            if let Ok(Ok(_)) = tokio::time::timeout(limit, tokio::net::TcpStream::connect(addr)).await {
+            if let Ok(Ok(_)) =
+                tokio::time::timeout(limit, tokio::net::TcpStream::connect(addr)).await
+            {
                 best = Some(best.map_or(started.elapsed(), |b: Duration| b.min(started.elapsed())));
             }
         }
@@ -137,7 +159,9 @@ pub async fn handshake(servers: &ServerList) -> Result<UnAuthenticatedConnection
     let tcp = servers.tcp_servers();
     let attempts = servers.ws_servers().into_iter().take(RACED).map(|host| {
         let single = ServerList::new(tcp.clone(), vec![host]);
-        Box::pin(async move { Ok::<_, anyhow::Error>(UnAuthenticatedConnection::connect(&single?).await?) })
+        Box::pin(async move {
+            Ok::<_, anyhow::Error>(UnAuthenticatedConnection::connect(&single?).await?)
+        })
     });
     let (conn, _) = futures_util::future::select_ok(attempts).await?;
     Ok(conn)

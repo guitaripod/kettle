@@ -22,11 +22,18 @@ use tracing::{info, warn};
 pub enum Cmd {
     StartQr,
     CancelQr,
-    PasswordLogin { account: String, password: String },
+    PasswordLogin {
+        account: String,
+        password: String,
+    },
     Logout,
     Refresh,
     SessionChanged,
-    Install { appid: u32, library: PathBuf, prefer_native: bool },
+    Install {
+        appid: u32,
+        library: PathBuf,
+        prefer_native: bool,
+    },
     CancelDownload(u32),
     Uninstall(u32),
 }
@@ -67,7 +74,10 @@ pub fn spawn(waker: Waker) -> Handle {
             rt.block_on(Service::new(ev_tx, waker, self_tx).run(cmd_rx));
         })
         .expect("spawn network thread");
-    Handle { cmd: cmd_tx, events: ev_rx }
+    Handle {
+        cmd: cmd_tx,
+        events: ev_rx,
+    }
 }
 
 struct Service {
@@ -86,7 +96,11 @@ struct Service {
 }
 
 impl Service {
-    fn new(events: std::sync::mpsc::Sender<Event>, waker: Waker, self_tx: mpsc::UnboundedSender<Cmd>) -> Self {
+    fn new(
+        events: std::sync::mpsc::Sender<Event>,
+        waker: Waker,
+        self_tx: mpsc::UnboundedSender<Cmd>,
+    ) -> Self {
         let (done_tx, done_rx) = mpsc::unbounded_channel();
         Self {
             events,
@@ -157,7 +171,11 @@ impl Service {
                 }
                 self.refresh().await;
             }
-            Cmd::Install { appid, library, prefer_native } => {
+            Cmd::Install {
+                appid,
+                library,
+                prefer_native,
+            } => {
                 if self.active.as_ref().is_some_and(|(a, _)| *a == appid)
                     || self.queue.iter().any(|(a, _, _)| *a == appid)
                 {
@@ -186,12 +204,18 @@ impl Service {
     }
 
     fn publish_queue(&self) {
-        self.emit(Event::Queue(self.queue.iter().map(|(a, _, _)| *a).collect()));
+        self.emit(Event::Queue(
+            self.queue.iter().map(|(a, _, _)| *a).collect(),
+        ));
     }
 
     fn publish_library(&self) {
         let steam = SteamInstall::discover();
-        let games = library::build(steam.as_ref(), &self.cache, self.session.as_ref().map(|s| s.steam_id));
+        let games = library::build(
+            steam.as_ref(),
+            &self.cache,
+            self.session.as_ref().map(|s| s.steam_id),
+        );
         self.emit(Event::Library(games));
     }
 
@@ -211,11 +235,18 @@ impl Service {
                 Ok(conn) => {
                     self.conn = Some(conn);
                     let name = SteamInstall::discover()
-                        .and_then(|s| s.users().into_iter().find(|u| u.steam_id == session.steam_id))
+                        .and_then(|s| {
+                            s.users()
+                                .into_iter()
+                                .find(|u| u.steam_id == session.steam_id)
+                        })
                         .map(|u| u.persona_name)
                         .filter(|n| !n.is_empty())
                         .unwrap_or_else(|| session.account.clone());
-                    self.emit(Event::SignedIn { account: name, steam_id: session.steam_id });
+                    self.emit(Event::SignedIn {
+                        account: name,
+                        steam_id: session.steam_id,
+                    });
                     return Ok(());
                 }
                 Err(e) => {
@@ -300,7 +331,10 @@ impl Service {
             .collect();
         if !stale.is_empty() {
             info!(count = stale.len(), "fetching product info");
-            self.emit(Event::Status(format!("Fetching details for {} apps", stale.len())));
+            self.emit(Event::Status(format!(
+                "Fetching details for {} apps",
+                stale.len()
+            )));
             let tokens = if self.signed_in() {
                 pics::app_tokens(&conn, &stale).await.unwrap_or_default()
             } else {
@@ -308,9 +342,10 @@ impl Service {
             };
             for chunk in stale.chunks(200) {
                 for app in pics::apps(&conn, chunk, &tokens).await? {
-                    self.cache
-                        .meta
-                        .insert(app.appid, AppMeta::from_pics(app.appid, app.change_number, &app.kv));
+                    self.cache.meta.insert(
+                        app.appid,
+                        AppMeta::from_pics(app.appid, app.change_number, &app.kv),
+                    );
                 }
                 self.publish_library();
             }
@@ -400,11 +435,16 @@ impl Service {
         if self.active.is_some() {
             return;
         }
-        let Some((appid, library, prefer_native)) = self.queue.pop_front() else { return };
+        let Some((appid, library, prefer_native)) = self.queue.pop_front() else {
+            return;
+        };
         self.publish_queue();
         let progress = Arc::new(Progress::default());
         self.active = Some((appid, progress.clone()));
-        self.emit(Event::DownloadStarted { appid, progress: progress.clone() });
+        self.emit(Event::DownloadStarted {
+            appid,
+            progress: progress.clone(),
+        });
         let conn = match self.conn().await {
             Ok(c) => c,
             Err(e) => {
@@ -426,7 +466,10 @@ impl Service {
 
     async fn finish_download(&mut self, appid: u32, result: Result<()>) {
         self.active = None;
-        self.emit(Event::DownloadFinished { appid, error: result.err().map(|e| format!("{e:#}")) });
+        self.emit(Event::DownloadFinished {
+            appid,
+            error: result.err().map(|e| format!("{e:#}")),
+        });
         self.publish_library();
         self.pump().await;
     }
@@ -436,11 +479,18 @@ async fn change_numbers(conn: &Connection, appids: &[u32]) -> Result<HashMap<u32
     let mut out = HashMap::new();
     for chunk in appids.chunks(500) {
         let req = CMsgClientPICSProductInfoRequest {
-            apps: chunk.iter().map(|&a| AppRequest { appid: Some(a), ..Default::default() }).collect(),
+            apps: chunk
+                .iter()
+                .map(|&a| AppRequest {
+                    appid: Some(a),
+                    ..Default::default()
+                })
+                .collect(),
             meta_data_only: Some(true),
             ..Default::default()
         };
-        let mut stream = std::pin::pin!(conn.job_multi::<_, CMsgClientPICSProductInfoResponse>(req));
+        let mut stream =
+            std::pin::pin!(conn.job_multi::<_, CMsgClientPICSProductInfoResponse>(req));
         while let Some(res) = stream.next().await {
             for app in res?.apps {
                 out.insert(app.appid(), app.change_number());
@@ -469,13 +519,20 @@ async fn download(
     let existing = steam
         .as_ref()
         .and_then(|s| s.installed_apps().into_iter().find(|a| a.appid == appid));
-    let library = existing.as_ref().map(|e| e.library.clone()).unwrap_or(library);
+    let library = existing
+        .as_ref()
+        .map(|e| e.library.clone())
+        .unwrap_or(library);
     let branch = existing
         .as_ref()
         .map(|e| e.beta_key.clone())
         .filter(|b| !b.is_empty())
         .unwrap_or_else(|| "public".into());
-    let os = if meta.native_linux() && prefer_native { "linux" } else { "windows" };
+    let os = if meta.native_linux() && prefer_native {
+        "linux"
+    } else {
+        "windows"
+    };
     let depots = install::pick_depots(&app.kv, os, "english", &branch);
     if depots.is_empty() {
         bail!("no downloadable depots for {os}");
@@ -486,7 +543,13 @@ async fn download(
         install_dir: existing
             .map(|e| e.install_dir)
             .filter(|d| !d.is_empty())
-            .unwrap_or_else(|| if meta.install_dir.is_empty() { appid.to_string() } else { meta.install_dir.clone() }),
+            .unwrap_or_else(|| {
+                if meta.install_dir.is_empty() {
+                    appid.to_string()
+                } else {
+                    meta.install_dir.clone()
+                }
+            }),
         library,
         build_id: meta.build_for(&branch),
         branch,
@@ -505,7 +568,10 @@ fn uninstall(appid: u32) -> Result<()> {
         .find(|a| a.appid == appid)
         .context("not installed")?;
     let dir = app.path();
-    if app.install_dir.is_empty() || !dir.starts_with(app.library.join("steamapps/common")) || dir == app.library.join("steamapps/common") {
+    if app.install_dir.is_empty()
+        || !dir.starts_with(app.library.join("steamapps/common"))
+        || dir == app.library.join("steamapps/common")
+    {
         bail!("refusing to delete {}", dir.display());
     }
     if dir.exists() {

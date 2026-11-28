@@ -7,8 +7,8 @@ use crate::launch::Mode;
 use crate::library::Game;
 use crate::settings::{Filter, Sort};
 use egui::{
-    Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, Rect, RichText, Sense,
-    Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
+    Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, Rect, RichText, Sense, Stroke,
+    StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
 };
 use std::sync::atomic::Ordering;
 
@@ -41,7 +41,11 @@ fn state(app: &KettleApp, game: &Game) -> State {
 
 pub fn top_bar(app: &mut KettleApp, ui: &mut Ui) {
     egui::Panel::top("top")
-        .frame(egui::Frame::new().fill(BG).inner_margin(Margin::symmetric(14, 10)))
+        .frame(
+            egui::Frame::new()
+                .fill(BG)
+                .inner_margin(Margin::symmetric(14, 10)),
+        )
         .show(ui, |ui| {
             let width = ui.available_width();
             let narrow = width < 1000.0;
@@ -101,9 +105,15 @@ fn view_tabs(app: &mut KettleApp, ui: &mut Ui) {
         } else {
             0
         };
-        let text = if count > 0 { format!("{label} ({count})") } else { label.to_string() };
+        let text = if count > 0 {
+            format!("{label} ({count})")
+        } else {
+            label.to_string()
+        };
         let selected = app.view == view;
-        let rich = RichText::new(text).size(15.0).color(if selected { TEXT } else { MUTED });
+        let rich = RichText::new(text)
+            .size(15.0)
+            .color(if selected { TEXT } else { MUTED });
         if ui.add(egui::Button::new(rich).frame(selected)).clicked() {
             app.view = view;
         }
@@ -125,15 +135,26 @@ fn search_box(app: &mut KettleApp, ui: &mut Ui, width: f32) {
         app.dirty = true;
         app.view = View::Library;
     }
-    if search.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) && !app.search.is_empty() {
+    if search.lost_focus()
+        && ui.input(|i| i.key_pressed(egui::Key::Escape))
+        && !app.search.is_empty()
+    {
         app.search.clear();
         app.dirty = true;
     }
 }
 
 fn filter_choices(app: &mut KettleApp, ui: &mut Ui) {
-    for f in [Filter::All, Filter::Installed, Filter::Updates, Filter::NotInstalled] {
-        if ui.selectable_value(&mut app.settings.filter, f, filter_label(f)).changed() {
+    for f in [
+        Filter::All,
+        Filter::Installed,
+        Filter::Updates,
+        Filter::NotInstalled,
+    ] {
+        if ui
+            .selectable_value(&mut app.settings.filter, f, filter_label(f))
+            .changed()
+        {
             app.dirty = true;
             app.settings.save();
         }
@@ -142,7 +163,10 @@ fn filter_choices(app: &mut KettleApp, ui: &mut Ui) {
 
 fn sort_choices(app: &mut KettleApp, ui: &mut Ui) {
     for s in [Sort::Name, Sort::LastPlayed, Sort::Playtime, Sort::Size] {
-        if ui.selectable_value(&mut app.settings.sort, s, sort_label(s)).changed() {
+        if ui
+            .selectable_value(&mut app.settings.sort, s, sort_label(s))
+            .changed()
+        {
             app.dirty = true;
             app.settings.save();
         }
@@ -196,7 +220,11 @@ fn sort_label(s: Sort) -> &'static str {
 
 pub fn status_bar(app: &mut KettleApp, ui: &mut Ui) {
     egui::Panel::bottom("status")
-        .frame(egui::Frame::new().fill(BG).inner_margin(Margin::symmetric(14, 5)))
+        .frame(
+            egui::Frame::new()
+                .fill(BG)
+                .inner_margin(Margin::symmetric(14, 5)),
+        )
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 let installed = app.games.iter().filter(|g| g.installed.is_some()).count();
@@ -213,9 +241,13 @@ pub fn status_bar(app: &mut KettleApp, ui: &mut Ui) {
                     let name = app.name_of(appid);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(
-                            RichText::new(format!("{name} · {:.0}% · {}/s", d.progress.fraction() * 100.0, human(d.speed as u64)))
-                                .small()
-                                .color(ACCENT),
+                            RichText::new(format!(
+                                "{name} · {:.0}% · {}/s",
+                                d.progress.fraction() * 100.0,
+                                human(d.speed as u64)
+                            ))
+                            .small()
+                            .color(ACCENT),
                         );
                     });
                 }
@@ -225,7 +257,12 @@ pub fn status_bar(app: &mut KettleApp, ui: &mut Ui) {
 
 pub fn grid(app: &mut KettleApp, ui: &mut Ui) {
     egui::CentralPanel::default()
-        .frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 14, right: 6, top: 6, bottom: 0 }))
+        .frame(egui::Frame::new().fill(BG).inner_margin(Margin {
+            left: 14,
+            right: 6,
+            top: 6,
+            bottom: 0,
+        }))
         .show(ui, |ui| {
             if app.visible.is_empty() {
                 ui.centered_and_justified(|ui| {
@@ -256,7 +293,10 @@ pub fn grid(app: &mut KettleApp, ui: &mut Ui) {
             app.keyboard_moved = false;
             let mut area = egui::ScrollArea::vertical().auto_shrink([false; 2]);
             if let Some(row) = scroll_to {
-                let offset = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::unique("grid_offset"))).unwrap_or(0.0);
+                let offset = ui
+                    .ctx()
+                    .data(|d| d.get_temp::<f32>(egui::Id::unique("grid_offset")))
+                    .unwrap_or(0.0);
                 let view_h = ui.available_height();
                 let top = row as f32 * row_h;
                 if top < offset {
@@ -270,15 +310,21 @@ pub fn grid(app: &mut KettleApp, ui: &mut Ui) {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = GAP;
                         for col in 0..cols {
-                            let Some(&idx) = app.visible.get(row * cols + col) else { break };
+                            let Some(&idx) = app.visible.get(row * cols + col) else {
+                                break;
+                            };
                             card(app, ui, idx, vec2(card_w, card_h), tex_w);
                         }
                     });
                     ui.add_space(GAP - ui.spacing().item_spacing.y + 4.0);
                 }
             });
-            ui.ctx()
-                .data_mut(|d| d.insert_temp(egui::Id::unique("grid_offset"), out.state.clamped_offset().y));
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(
+                    egui::Id::unique("grid_offset"),
+                    out.state.clamped_offset().y,
+                )
+            });
         });
 }
 
@@ -293,11 +339,20 @@ fn card(app: &mut KettleApp, ui: &mut Ui, idx: usize, size: Vec2, tex_w: u32) {
     let selected = app.selected == Some(appid);
     let installed = game.installed.is_some();
     let (capsule, name) = (
-        game.meta.as_ref().map(|m| m.capsule.clone()).unwrap_or_else(|| "library_600x900.jpg".into()),
+        game.meta
+            .as_ref()
+            .map(|m| m.capsule.clone())
+            .unwrap_or_else(|| "library_600x900.jpg".into()),
         game.name.clone(),
     );
-    let header = game.meta.as_ref().map(|m| m.header.clone()).unwrap_or_else(|| "header.jpg".into());
-    let tex = app.art.get(appid, Kind::Capsule, &capsule, Some(&header), tex_w);
+    let header = game
+        .meta
+        .as_ref()
+        .map(|m| m.header.clone())
+        .unwrap_or_else(|| "header.jpg".into());
+    let tex = app
+        .art
+        .get(appid, Kind::Capsule, &capsule, Some(&header), tex_w);
     let painter = ui.painter_at(rect.expand(3.0));
     let radius = CornerRadius::same(6);
     painter.rect_filled(rect, radius, CARD);
@@ -313,7 +368,11 @@ fn card(app: &mut KettleApp, ui: &mut Ui, idx: usize, size: Vec2, tex_w: u32) {
             if img_size.y < img_size.x {
                 draw_title(&painter, rect.shrink(8.0), &name, Align2::CENTER_TOP);
             }
-            let tint = if installed { Color32::WHITE } else { Color32::from_gray(150) };
+            let tint = if installed {
+                Color32::WHITE
+            } else {
+                Color32::from_gray(150)
+            };
             egui::Image::new(t)
                 .corner_radius(radius)
                 .tint(tint)
@@ -324,13 +383,22 @@ fn card(app: &mut KettleApp, ui: &mut Ui, idx: usize, size: Vec2, tex_w: u32) {
     let hovered = resp.hovered();
     if selected || hovered {
         let color = if selected { ACCENT } else { RAISED };
-        painter.rect_stroke(rect, radius, Stroke::new(if selected { 2.5 } else { 1.5 }, color), StrokeKind::Outside);
+        painter.rect_stroke(
+            rect,
+            radius,
+            Stroke::new(if selected { 2.5 } else { 1.5 }, color),
+            StrokeKind::Outside,
+        );
     }
     match st {
         State::Downloading(f) => {
-            let bar = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 6.0), rect.right_bottom());
+            let bar =
+                Rect::from_min_max(pos2(rect.left(), rect.bottom() - 6.0), rect.right_bottom());
             painter.rect_filled(bar, CornerRadius::ZERO, Color32::from_black_alpha(200));
-            let fill = Rect::from_min_max(bar.min, pos2(bar.left() + bar.width() * f.clamp(0.0, 1.0), bar.bottom()));
+            let fill = Rect::from_min_max(
+                bar.min,
+                pos2(bar.left() + bar.width() * f.clamp(0.0, 1.0), bar.bottom()),
+            );
             painter.rect_filled(fill, CornerRadius::ZERO, ACCENT);
         }
         State::Queued => badge(&painter, rect, "QUEUED", MUTED),
@@ -347,13 +415,19 @@ fn card(app: &mut KettleApp, ui: &mut Ui, idx: usize, size: Vec2, tex_w: u32) {
 }
 
 fn draw_title(painter: &egui::Painter, rect: Rect, name: &str, align: Align2) {
-    let galley = painter.layout(name.to_string(), FontId::proportional(14.0), TEXT, rect.width());
+    let galley = painter.layout(
+        name.to_string(),
+        FontId::proportional(14.0),
+        TEXT,
+        rect.width(),
+    );
     let pos = align.align_size_within_rect(galley.size(), rect).min;
     painter.galley(pos, galley, TEXT);
 }
 
 fn badge(painter: &egui::Painter, rect: Rect, text: &str, color: Color32) {
-    let galley = painter.layout_no_wrap(text.to_string(), FontId::proportional(10.5), Color32::BLACK);
+    let galley =
+        painter.layout_no_wrap(text.to_string(), FontId::proportional(10.5), Color32::BLACK);
     let size = galley.size() + vec2(10.0, 4.0);
     let r = Rect::from_min_size(pos2(rect.right() - size.x - 6.0, rect.top() + 6.0), size);
     painter.rect_filled(r, CornerRadius::same(4), color);
@@ -362,7 +436,9 @@ fn badge(painter: &egui::Painter, rect: Rect, text: &str, color: Color32) {
 
 pub fn details_panel(app: &mut KettleApp, ui: &mut Ui) {
     let Some(appid) = app.selected else { return };
-    let Some(game) = app.game(appid).cloned() else { return };
+    let Some(game) = app.game(appid).cloned() else {
+        return;
+    };
     egui::Panel::right("details")
         .resizable(true)
         .default_size(380.0)
@@ -374,38 +450,70 @@ pub fn details_panel(app: &mut KettleApp, ui: &mut Ui) {
             let (hero_rect, _) = ui.allocate_exact_size(vec2(width, hero_h), Sense::hover());
             let ppp = ui.ctx().pixels_per_point();
             let meta = game.meta.clone().unwrap_or_default();
-            let hero_asset = if meta.hero.is_empty() { "library_hero.jpg".to_string() } else { meta.hero.clone() };
-            if let Some(t) = app.art.get(appid, Kind::Hero, &hero_asset, Some(&meta.header), ((width * ppp) as u32).clamp(300, 1400)) {
+            let hero_asset = if meta.hero.is_empty() {
+                "library_hero.jpg".to_string()
+            } else {
+                meta.hero.clone()
+            };
+            if let Some(t) = app.art.get(
+                appid,
+                Kind::Hero,
+                &hero_asset,
+                Some(&meta.header),
+                ((width * ppp) as u32).clamp(300, 1400),
+            ) {
                 let s = t.size_vec2();
                 let crop_h = (s.x / 3.1 / s.y).min(1.0);
                 egui::Image::new(&t)
-                    .uv(Rect::from_min_max(pos2(0.0, (1.0 - crop_h) / 2.0), pos2(1.0, (1.0 + crop_h) / 2.0)))
+                    .uv(Rect::from_min_max(
+                        pos2(0.0, (1.0 - crop_h) / 2.0),
+                        pos2(1.0, (1.0 + crop_h) / 2.0),
+                    ))
                     .paint_at(ui, hero_rect);
             } else {
-                ui.painter().rect_filled(hero_rect, CornerRadius::ZERO, CARD);
+                ui.painter()
+                    .rect_filled(hero_rect, CornerRadius::ZERO, CARD);
             }
-            let fade = Rect::from_min_max(pos2(hero_rect.left(), hero_rect.bottom() - 40.0), hero_rect.max);
+            let fade = Rect::from_min_max(
+                pos2(hero_rect.left(), hero_rect.bottom() - 40.0),
+                hero_rect.max,
+            );
             gradient(ui.painter(), fade, Color32::TRANSPARENT, PANEL);
-            let logo_asset = if meta.logo.is_empty() { "logo.png".to_string() } else { meta.logo.clone() };
-            if let Some(t) = app.art.get(appid, Kind::Logo, &logo_asset, None, ((width * 0.6 * ppp) as u32).clamp(200, 800)) {
+            let logo_asset = if meta.logo.is_empty() {
+                "logo.png".to_string()
+            } else {
+                meta.logo.clone()
+            };
+            if let Some(t) = app.art.get(
+                appid,
+                Kind::Logo,
+                &logo_asset,
+                None,
+                ((width * 0.6 * ppp) as u32).clamp(200, 800),
+            ) {
                 let s = t.size_vec2();
                 let max = vec2(width * 0.6, hero_h * 0.6);
                 let scale = (max.x / s.x).min(max.y / s.y);
                 let size = s * scale;
-                let r = Rect::from_min_size(pos2(hero_rect.left() + 14.0, hero_rect.bottom() - size.y - 10.0), size);
+                let r = Rect::from_min_size(
+                    pos2(hero_rect.left() + 14.0, hero_rect.bottom() - size.y - 10.0),
+                    size,
+                );
                 egui::Image::new(&t).paint_at(ui, r);
             }
-            egui::Frame::new().inner_margin(Margin::symmetric(16, 10)).show(ui, |ui| {
-                if app.art.is_missing(appid, Kind::Logo) || meta.name.is_empty() {
-                    ui.label(RichText::new(&game.name).heading().strong());
-                } else {
-                    ui.label(RichText::new(&game.name).size(18.0).strong());
-                }
-                ui.add_space(6.0);
-                action_row(app, ui, &game);
-                ui.add_space(10.0);
-                facts(app, ui, &game);
-            });
+            egui::Frame::new()
+                .inner_margin(Margin::symmetric(16, 10))
+                .show(ui, |ui| {
+                    if app.art.is_missing(appid, Kind::Logo) || meta.name.is_empty() {
+                        ui.label(RichText::new(&game.name).heading().strong());
+                    } else {
+                        ui.label(RichText::new(&game.name).size(18.0).strong());
+                    }
+                    ui.add_space(6.0);
+                    action_row(app, ui, &game);
+                    ui.add_space(10.0);
+                    facts(app, ui, &game);
+                });
         });
 }
 
@@ -422,9 +530,14 @@ fn gradient(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) 
 
 fn big_button(ui: &mut Ui, text: &str, fill: Color32) -> egui::Response {
     ui.add(
-        egui::Button::new(RichText::new(text).size(17.0).strong().color(Color32::BLACK))
-            .fill(fill)
-            .min_size(vec2(150.0, 40.0)),
+        egui::Button::new(
+            RichText::new(text)
+                .size(17.0)
+                .strong()
+                .color(Color32::BLACK),
+        )
+        .fill(fill)
+        .min_size(vec2(150.0, 40.0)),
     )
 }
 
@@ -445,7 +558,11 @@ fn action_row(app: &mut KettleApp, ui: &mut Ui, game: &Game) {
             }
         }
         State::Available => {
-            let label = if app.account.is_some() { "Install" } else { "Sign in to install" };
+            let label = if app.account.is_some() {
+                "Install"
+            } else {
+                "Sign in to install"
+            };
             if big_button(ui, label, ACCENT).clicked() {
                 app.install(appid);
             }
@@ -453,12 +570,31 @@ fn action_row(app: &mut KettleApp, ui: &mut Ui, game: &Game) {
         State::Downloading(f) => {
             ui.vertical(|ui| {
                 let d = app.downloads.get(&appid);
-                let stage = d.map(|d| d.progress.stage.lock().unwrap().clone()).unwrap_or_default();
-                ui.add(egui::ProgressBar::new(f).desired_width(ui.available_width() - 90.0).fill(ACCENT).text(format!("{:.0}%", f * 100.0)));
+                let stage = d
+                    .map(|d| d.progress.stage.lock().unwrap().clone())
+                    .unwrap_or_default();
+                ui.add(
+                    egui::ProgressBar::new(f)
+                        .desired_width(ui.available_width() - 90.0)
+                        .fill(ACCENT)
+                        .text(format!("{:.0}%", f * 100.0)),
+                );
                 if let Some(d) = d {
-                    let left = d.progress.bytes_total.load(Ordering::Relaxed).saturating_sub(d.progress.bytes_done.load(Ordering::Relaxed));
-                    let eta = if d.speed > 1.0 { format_eta(left as f64 / d.speed) } else { String::new() };
-                    ui.label(RichText::new(format!("{stage} · {}/s {eta}", human(d.speed as u64))).small().color(MUTED));
+                    let left = d
+                        .progress
+                        .bytes_total
+                        .load(Ordering::Relaxed)
+                        .saturating_sub(d.progress.bytes_done.load(Ordering::Relaxed));
+                    let eta = if d.speed > 1.0 {
+                        format_eta(left as f64 / d.speed)
+                    } else {
+                        String::new()
+                    };
+                    ui.label(
+                        RichText::new(format!("{stage} · {}/s {eta}", human(d.speed as u64)))
+                            .small()
+                            .color(MUTED),
+                    );
                 }
                 if ui.button("Cancel").clicked() {
                     app.send(Cmd::CancelDownload(appid));
@@ -478,7 +614,10 @@ fn facts(app: &mut KettleApp, ui: &mut Ui, game: &Game) {
     let meta = game.meta.clone().unwrap_or_default();
     let row = |ui: &mut Ui, k: &str, v: String| {
         ui.horizontal(|ui| {
-            ui.add_sized([96.0, 18.0], egui::Label::new(RichText::new(k).color(MUTED)));
+            ui.add_sized(
+                [96.0, 18.0],
+                egui::Label::new(RichText::new(k).color(MUTED)),
+            );
             ui.label(v);
         });
     };
@@ -497,7 +636,13 @@ fn facts(app: &mut KettleApp, ui: &mut Ui, game: &Game) {
     if meta.release > 0 {
         row(ui, "Released", format_date(meta.release));
     }
-    let platform = if meta.native_linux() { "Native Linux" } else if meta.oslist.is_empty() { "" } else { "Proton" };
+    let platform = if meta.native_linux() {
+        "Native Linux"
+    } else if meta.oslist.is_empty() {
+        ""
+    } else {
+        "Proton"
+    };
     if !platform.is_empty() {
         row(ui, "Runs on", platform.to_string());
     }
@@ -509,7 +654,10 @@ fn facts(app: &mut KettleApp, ui: &mut Ui, game: &Game) {
     };
     if let Some((label, color)) = deck {
         ui.horizontal(|ui| {
-            ui.add_sized([96.0, 18.0], egui::Label::new(RichText::new("Steam Deck").color(MUTED)));
+            ui.add_sized(
+                [96.0, 18.0],
+                egui::Label::new(RichText::new("Steam Deck").color(MUTED)),
+            );
             ui.label(RichText::new(label).color(color));
         });
     }
@@ -524,10 +672,17 @@ fn facts(app: &mut KettleApp, ui: &mut Ui, game: &Game) {
             open(&i.path().to_string_lossy());
         }
         if ui.button("Store page").clicked() {
-            open(&format!("https://store.steampowered.com/app/{}", game.appid));
+            open(&format!(
+                "https://store.steampowered.com/app/{}",
+                game.appid
+            ));
         }
         if game.installed.is_some() {
-            if ui.button("Verify").on_hover_text("Check every file and repair damaged ones").clicked() {
+            if ui
+                .button("Verify")
+                .on_hover_text("Check every file and repair damaged ones")
+                .clicked()
+            {
                 app.install(game.appid);
             }
             if ui.button(RichText::new("Uninstall").color(BAD)).clicked() {
@@ -551,7 +706,11 @@ pub fn downloads(app: &mut KettleApp, ui: &mut Ui) {
         .show(ui, |ui| {
             ui.label(RichText::new("Downloads").heading().strong());
             ui.add_space(10.0);
-            let mut entries: Vec<(u32, bool)> = app.downloads.iter().map(|(a, d)| (*a, d.finished)).collect();
+            let mut entries: Vec<(u32, bool)> = app
+                .downloads
+                .iter()
+                .map(|(a, d)| (*a, d.finished))
+                .collect();
             entries.sort_by_key(|(_, finished)| *finished);
             let queued = app.queue.clone();
             if entries.is_empty() && queued.is_empty() {
@@ -563,18 +722,22 @@ pub fn downloads(app: &mut KettleApp, ui: &mut Ui) {
                     download_row(app, ui, appid, finished);
                 }
                 for appid in queued {
-                    egui::Frame::new().fill(PANEL).corner_radius(8).inner_margin(12).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(app.name_of(appid)).strong());
-                            ui.label(RichText::new("Queued").color(MUTED));
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.button("Remove").clicked() {
-                                    app.send(Cmd::CancelDownload(appid));
-                                }
+                    egui::Frame::new()
+                        .fill(PANEL)
+                        .corner_radius(8)
+                        .inner_margin(12)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(app.name_of(appid)).strong());
+                                ui.label(RichText::new("Queued").color(MUTED));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui.button("Remove").clicked() {
+                                        app.send(Cmd::CancelDownload(appid));
+                                    }
+                                });
                             });
                         });
-                    });
                     ui.add_space(8.0);
                 }
             });
@@ -583,42 +746,64 @@ pub fn downloads(app: &mut KettleApp, ui: &mut Ui) {
 
 fn download_row(app: &mut KettleApp, ui: &mut Ui, appid: u32, finished: bool) {
     let name = app.name_of(appid);
-    let Some(d) = app.downloads.get(&appid) else { return };
+    let Some(d) = app.downloads.get(&appid) else {
+        return;
+    };
     let p = &d.progress;
-    let (done, total) = (p.bytes_done.load(Ordering::Relaxed), p.bytes_total.load(Ordering::Relaxed));
+    let (done, total) = (
+        p.bytes_done.load(Ordering::Relaxed),
+        p.bytes_total.load(Ordering::Relaxed),
+    );
     let stage = p.stage.lock().unwrap().clone();
     let (speed, error) = (d.speed, d.error.clone());
     let fraction = p.fraction();
     let mut cancel = false;
     let mut retry = false;
-    egui::Frame::new().fill(PANEL).corner_radius(8).inner_margin(12).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(&name).strong().size(15.0));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if !finished {
-                    cancel = ui.button("Cancel").clicked();
-                } else if error.is_some() {
-                    retry = ui.button("Retry").clicked();
-                }
+    egui::Frame::new()
+        .fill(PANEL)
+        .corner_radius(8)
+        .inner_margin(12)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&name).strong().size(15.0));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if !finished {
+                        cancel = ui.button("Cancel").clicked();
+                    } else if error.is_some() {
+                        retry = ui.button("Retry").clicked();
+                    }
+                });
             });
-        });
-        if let Some(e) = &error {
-            ui.label(RichText::new(e).color(BAD));
-            return;
-        }
-        if finished {
-            ui.label(RichText::new(format!("Installed · {}", human(total))).color(GOOD));
-            return;
-        }
-        ui.add(egui::ProgressBar::new(fraction).fill(ACCENT).text(format!("{:.1}%", fraction * 100.0)));
-        let eta = if speed > 1.0 { format_eta(total.saturating_sub(done) as f64 / speed) } else { String::new() };
-        ui.label(
-            RichText::new(format!("{stage} · {} of {} · {}/s {eta}", human(done), human(total), human(speed as u64)))
+            if let Some(e) = &error {
+                ui.label(RichText::new(e).color(BAD));
+                return;
+            }
+            if finished {
+                ui.label(RichText::new(format!("Installed · {}", human(total))).color(GOOD));
+                return;
+            }
+            ui.add(
+                egui::ProgressBar::new(fraction)
+                    .fill(ACCENT)
+                    .text(format!("{:.1}%", fraction * 100.0)),
+            );
+            let eta = if speed > 1.0 {
+                format_eta(total.saturating_sub(done) as f64 / speed)
+            } else {
+                String::new()
+            };
+            ui.label(
+                RichText::new(format!(
+                    "{stage} · {} of {} · {}/s {eta}",
+                    human(done),
+                    human(total),
+                    human(speed as u64)
+                ))
                 .small()
                 .color(MUTED),
-        );
-    });
+            );
+        });
     ui.add_space(8.0);
     if cancel {
         app.send(Cmd::CancelDownload(appid));
@@ -652,11 +837,24 @@ pub fn login_modal(app: &mut KettleApp, ctx: &egui::Context) {
                 ui.label(RichText::new("Account name").color(MUTED));
                 ui.add(TextEdit::singleline(&mut app.login.account).desired_width(240.0));
                 ui.label(RichText::new("Password").color(MUTED));
-                let pw = ui.add(TextEdit::singleline(&mut app.login.password).password(true).desired_width(240.0));
+                let pw = ui.add(
+                    TextEdit::singleline(&mut app.login.password)
+                        .password(true)
+                        .desired_width(240.0),
+                );
                 ui.add_space(8.0);
-                let ready = !app.login.account.trim().is_empty() && !app.login.password.is_empty() && !app.login.busy;
+                let ready = !app.login.account.trim().is_empty()
+                    && !app.login.password.is_empty()
+                    && !app.login.busy;
                 let submit = pw.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if ui.add_enabled(ready, egui::Button::new("Sign in").min_size(vec2(240.0, 32.0))).clicked() || (submit && ready) {
+                if ui
+                    .add_enabled(
+                        ready,
+                        egui::Button::new("Sign in").min_size(vec2(240.0, 32.0)),
+                    )
+                    .clicked()
+                    || (submit && ready)
+                {
                     app.login.busy = true;
                     let account = app.login.account.trim().to_string();
                     let password = std::mem::take(&mut app.login.password);
@@ -665,11 +863,19 @@ pub fn login_modal(app: &mut KettleApp, ctx: &egui::Context) {
                 if app.login.busy {
                     ui.horizontal(|ui| {
                         ui.add(egui::Spinner::new());
-                        ui.label(RichText::new("Signing in, approve in the Steam app if asked").small().color(MUTED));
+                        ui.label(
+                            RichText::new("Signing in, approve in the Steam app if asked")
+                                .small()
+                                .color(MUTED),
+                        );
                     });
                 }
                 ui.add_space(6.0);
-                ui.label(RichText::new("kettle keeps only Steam's sign-in token, never your password.").small().color(MUTED));
+                ui.label(
+                    RichText::new("kettle keeps only Steam's sign-in token, never your password.")
+                        .small()
+                        .color(MUTED),
+                );
             });
             ui.add_sized([12.0, 270.0], egui::Separator::default().vertical());
             ui.vertical_centered(|ui| {
@@ -716,7 +922,11 @@ fn draw_qr(ui: &mut Ui, modules: &[bool], width: usize, size: f32) {
         for x in 0..width {
             if modules[y * width + x] {
                 let min = origin + vec2(x as f32 * cell, y as f32 * cell);
-                painter.rect_filled(Rect::from_min_size(min, vec2(cell + 0.5, cell + 0.5)), CornerRadius::ZERO, Color32::BLACK);
+                painter.rect_filled(
+                    Rect::from_min_size(min, vec2(cell + 0.5, cell + 0.5)),
+                    CornerRadius::ZERO,
+                    Color32::BLACK,
+                );
             }
         }
     }
@@ -729,13 +939,23 @@ pub fn guard_modal(app: &mut KettleApp, ctx: &egui::Context) {
     modal("guard").show(ctx, |ui| {
         ui.set_width(380.0);
         ui.label(RichText::new("Steam Guard").heading().strong());
-        let what = if message.starts_with("email") { "Enter the code Steam emailed you." } else { "Enter the code from your Steam Mobile App, or approve the sign-in there." };
+        let what = if message.starts_with("email") {
+            "Enter the code Steam emailed you."
+        } else {
+            "Enter the code from your Steam Mobile App, or approve the sign-in there."
+        };
         ui.label(what);
         ui.add_space(6.0);
-        let field = ui.add(TextEdit::singleline(&mut app.guard_code).desired_width(200.0).font(FontId::monospace(20.0)));
+        let field = ui.add(
+            TextEdit::singleline(&mut app.guard_code)
+                .desired_width(200.0)
+                .font(FontId::monospace(20.0)),
+        );
         field.request_focus();
         ui.horizontal(|ui| {
-            if ui.button("Submit").clicked() || (field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+            if ui.button("Submit").clicked()
+                || (field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+            {
                 submit = Some(app.guard_code.trim().to_uppercase());
             }
             if ui.button("Cancel").clicked() {
@@ -754,17 +974,32 @@ pub fn guard_modal(app: &mut KettleApp, ctx: &egui::Context) {
 }
 
 pub fn uninstall_modal(app: &mut KettleApp, ctx: &egui::Context) {
-    let Some(appid) = app.confirm_uninstall else { return };
+    let Some(appid) = app.confirm_uninstall else {
+        return;
+    };
     let name = app.name_of(appid);
-    let size = app.game(appid).and_then(|g| g.installed.as_ref()).map(|i| human(i.size_on_disk)).unwrap_or_default();
+    let size = app
+        .game(appid)
+        .and_then(|g| g.installed.as_ref())
+        .map(|i| human(i.size_on_disk))
+        .unwrap_or_default();
     let mut close = false;
     modal("uninstall").show(ctx, |ui| {
         ui.set_width(380.0);
-        ui.label(RichText::new(format!("Uninstall {name}?")).heading().strong());
-        ui.label(format!("This deletes its {size} of game files. Saves in the cloud or the Proton prefix stay."));
+        ui.label(
+            RichText::new(format!("Uninstall {name}?"))
+                .heading()
+                .strong(),
+        );
+        ui.label(format!(
+            "This deletes its {size} of game files. Saves in the cloud or the Proton prefix stay."
+        ));
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui.add(egui::Button::new(RichText::new("Uninstall").color(Color32::BLACK)).fill(BAD)).clicked() {
+            if ui
+                .add(egui::Button::new(RichText::new("Uninstall").color(Color32::BLACK)).fill(BAD))
+                .clicked()
+            {
                 app.send(Cmd::Uninstall(appid));
                 close = true;
             }
@@ -782,43 +1017,84 @@ pub fn settings_modal(app: &mut KettleApp, ctx: &egui::Context) {
     if !app.show_settings {
         return;
     }
-    let libraries = app.steam.as_ref().map(|s| s.libraries.clone()).unwrap_or_default();
+    let libraries = app
+        .steam
+        .as_ref()
+        .map(|s| s.libraries.clone())
+        .unwrap_or_default();
     let resp = modal("settings").show(ctx, |ui| {
         ui.set_width(460.0);
         ui.label(RichText::new("Settings").heading().strong());
         ui.add_space(8.0);
-        egui::Grid::new("settings_grid").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
-            ui.label("Interface scale");
-            let mut scale = if app.settings.ui_scale > 0.0 { app.settings.ui_scale } else { 1.0 };
-            if ui.add(egui::Slider::new(&mut scale, 0.75..=2.0).step_by(0.05)).changed() {
-                app.settings.ui_scale = scale;
-            }
-            ui.end_row();
-            ui.label("Cover size");
-            ui.add(egui::Slider::new(&mut app.settings.cover_width, 100.0..=260.0).step_by(10.0));
-            ui.end_row();
-            ui.label("Launch games");
-            ui.vertical(|ui| {
-                ui.radio_value(&mut app.settings.launch_mode, Mode::Steam, "Through Steam (overlay, cloud saves)");
-                ui.radio_value(&mut app.settings.launch_mode, Mode::Direct, "Directly with Proton (no Steam UI)");
-            });
-            ui.end_row();
-            ui.label("Linux builds");
-            ui.checkbox(&mut app.settings.prefer_native, "Prefer native Linux versions");
-            ui.end_row();
-            ui.label("Install to");
-            let current = app.install_library().map(|p| p.display().to_string()).unwrap_or_else(|| "None".into());
-            egui::ComboBox::from_id_salt("library").selected_text(current).width(260.0).show_ui(ui, |ui| {
-                for lib in &libraries {
-                    let free = crate::local::SteamInstall::free_space(lib).map(human).unwrap_or_default();
-                    let label = format!("{}  ({free} free)", lib.display());
-                    if ui.selectable_label(app.settings.install_library.as_ref() == Some(lib), label).clicked() {
-                        app.settings.install_library = Some(lib.clone());
-                    }
+        egui::Grid::new("settings_grid")
+            .num_columns(2)
+            .spacing([16.0, 10.0])
+            .show(ui, |ui| {
+                ui.label("Interface scale");
+                let mut scale = if app.settings.ui_scale > 0.0 {
+                    app.settings.ui_scale
+                } else {
+                    1.0
+                };
+                if ui
+                    .add(egui::Slider::new(&mut scale, 0.75..=2.0).step_by(0.05))
+                    .changed()
+                {
+                    app.settings.ui_scale = scale;
                 }
+                ui.end_row();
+                ui.label("Cover size");
+                ui.add(
+                    egui::Slider::new(&mut app.settings.cover_width, 100.0..=260.0).step_by(10.0),
+                );
+                ui.end_row();
+                ui.label("Launch games");
+                ui.vertical(|ui| {
+                    ui.radio_value(
+                        &mut app.settings.launch_mode,
+                        Mode::Steam,
+                        "Through Steam (overlay, cloud saves)",
+                    );
+                    ui.radio_value(
+                        &mut app.settings.launch_mode,
+                        Mode::Direct,
+                        "Directly with Proton (no Steam UI)",
+                    );
+                });
+                ui.end_row();
+                ui.label("Linux builds");
+                ui.checkbox(
+                    &mut app.settings.prefer_native,
+                    "Prefer native Linux versions",
+                );
+                ui.end_row();
+                ui.label("Install to");
+                let current = app
+                    .install_library()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "None".into());
+                egui::ComboBox::from_id_salt("library")
+                    .selected_text(current)
+                    .width(260.0)
+                    .show_ui(ui, |ui| {
+                        for lib in &libraries {
+                            let free = crate::local::SteamInstall::free_space(lib)
+                                .map(human)
+                                .unwrap_or_default();
+                            let label = format!("{}  ({free} free)", lib.display());
+                            if ui
+                                .selectable_label(
+                                    app.settings.install_library.as_ref() == Some(lib),
+                                    label,
+                                )
+                                .clicked()
+                            {
+                                app.settings.install_library = Some(lib.clone());
+                            }
+                        }
+                    });
+                ui.end_row();
             });
-            ui.end_row();
-        });
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -847,7 +1123,11 @@ pub fn toasts(app: &mut KettleApp, ctx: &egui::Context) {
         .show(ctx, |ui| {
             for (msg, error, _) in &app.toasts {
                 egui::Frame::new()
-                    .fill(if *error { Color32::from_rgb(70, 26, 26) } else { RAISED })
+                    .fill(if *error {
+                        Color32::from_rgb(70, 26, 26)
+                    } else {
+                        RAISED
+                    })
                     .stroke(Stroke::new(1.0, if *error { BAD } else { ACCENT_DIM }))
                     .corner_radius(8)
                     .inner_margin(Margin::symmetric(14, 8))
@@ -906,7 +1186,8 @@ fn format_date(ts: u64) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
     format!("{day} {} {year}", MONTHS[(month - 1) as usize])
 }
-

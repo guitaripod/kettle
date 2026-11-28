@@ -25,7 +25,9 @@ pub struct InstalledApp {
 
 impl InstalledApp {
     pub fn path(&self) -> PathBuf {
-        self.library.join("steamapps/common").join(&self.install_dir)
+        self.library
+            .join("steamapps/common")
+            .join(&self.install_dir)
     }
 
     pub fn manifest_path(&self) -> PathBuf {
@@ -65,9 +67,9 @@ impl SteamInstall {
             home.join(".steam/debian-installation"),
             home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"),
         ];
-        let root = candidates
-            .into_iter()
-            .find(|p| p.join("steamapps").is_dir() || p.join("config/libraryfolders.vdf").is_file())?;
+        let root = candidates.into_iter().find(|p| {
+            p.join("steamapps").is_dir() || p.join("config/libraryfolders.vdf").is_file()
+        })?;
         let root = fs::canonicalize(&root).unwrap_or(root);
         Some(Self::at(root))
     }

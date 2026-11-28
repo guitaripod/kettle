@@ -2,7 +2,9 @@ pub mod cdn;
 pub mod install;
 
 use aes::Aes256;
-use aes::cipher::{BlockDecryptMut, KeyInit, KeyIvInit, block_padding::Pkcs7, generic_array::GenericArray};
+use aes::cipher::{
+    BlockDecryptMut, KeyInit, KeyIvInit, block_padding::Pkcs7, generic_array::GenericArray,
+};
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
 use protobuf::Message;
@@ -105,7 +107,8 @@ impl Manifest {
                 if !encrypted {
                     return Ok(s.to_string());
                 }
-                let key = key.context("manifest filenames are encrypted and no depot key is known")?;
+                let key =
+                    key.context("manifest filenames are encrypted and no depot key is known")?;
                 decrypt_name(key, s)
             };
             let link_target = match m.linktarget.as_deref() {
@@ -133,7 +136,7 @@ impl Manifest {
                 link_target,
             });
         }
-        files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        files.sort_by_key(|f| f.name.to_lowercase());
         Ok(Self {
             depot_id: metadata.depot_id(),
             original_size: metadata.cb_disk_original(),
@@ -162,13 +165,18 @@ fn unzip_single(bytes: &[u8]) -> Result<Vec<u8>> {
         Ok(u32::from_le_bytes(bytes.get(o..o + 4).context("truncated zip")?.try_into()?) as usize)
     };
     let cd = u32_at(eocd + 16)?;
-    ensure!(bytes.get(cd..cd + 4) == Some(b"PK\x01\x02"), "bad central directory");
+    ensure!(
+        bytes.get(cd..cd + 4) == Some(b"PK\x01\x02"),
+        "bad central directory"
+    );
     let method = u16_at(cd + 10)?;
     let compressed = u32_at(cd + 20)?;
     let size = u32_at(cd + 24)?;
     let local = u32_at(cd + 42)?;
     let start = local + 30 + u16_at(local + 26)? + u16_at(local + 28)?;
-    let body = bytes.get(start..start + compressed).context("zip entry overruns archive")?;
+    let body = bytes
+        .get(start..start + compressed)
+        .context("zip entry overruns archive")?;
     match method {
         0 => Ok(body.to_vec()),
         8 => INFLATER.with(|d| {
@@ -194,7 +202,10 @@ fn decrypt_name(key: &DepotKey, b64: &str) -> Result<String> {
 
 /// Steam's symmetric scheme: a 16-byte AES-ECB-encrypted IV, then AES-256-CBC with PKCS7.
 pub fn symmetric_decrypt(key: &DepotKey, data: &[u8]) -> Result<Vec<u8>> {
-    ensure!(data.len() >= 32 && data.len() % 16 == 0, "ciphertext has a bad length");
+    ensure!(
+        data.len() >= 32 && data.len().is_multiple_of(16),
+        "ciphertext has a bad length"
+    );
     let mut iv = GenericArray::clone_from_slice(&data[..16]);
     ecb::Decryptor::<Aes256>::new(key.into()).decrypt_block_mut(&mut iv);
     let mut body = data[16..].to_vec();
@@ -217,7 +228,11 @@ pub fn process_chunk(key: &DepotKey, data: &[u8], chunk: &Chunk) -> Result<Vec<u
         out.len(),
         chunk.original
     );
-    ensure!(adler32_zero(&out) == chunk.checksum, "chunk {} failed its checksum", chunk.id());
+    ensure!(
+        adler32_zero(&out) == chunk.checksum,
+        "chunk {} failed its checksum",
+        chunk.id()
+    );
     Ok(out)
 }
 
@@ -232,7 +247,10 @@ pub fn decompress(data: &[u8], expected: usize) -> Result<Vec<u8>> {
     } else if data.starts_with(b"PK\x03\x04") {
         unzip_single(data).or_else(|_| pkzip(data, expected))
     } else {
-        bail!("unknown chunk compression {:02x?}", &data[..4.min(data.len())])
+        bail!(
+            "unknown chunk compression {:02x?}",
+            &data[..4.min(data.len())]
+        )
     }
 }
 
@@ -249,7 +267,11 @@ fn vzip(data: &[u8], expected: usize) -> Result<Vec<u8>> {
     let mut consumed = 0;
     loop {
         let before = decoder.total_in();
-        let status = decoder.process_vec(&stream[consumed..], &mut out, liblzma::stream::Action::Finish)?;
+        let status = decoder.process_vec(
+            &stream[consumed..],
+            &mut out,
+            liblzma::stream::Action::Finish,
+        )?;
         consumed += (decoder.total_in() - before) as usize;
         if status == liblzma::stream::Status::StreamEnd || out.len() >= size as usize {
             break;

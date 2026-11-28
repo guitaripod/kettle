@@ -83,7 +83,9 @@ pub struct Job {
 
 impl Job {
     pub fn root(&self) -> PathBuf {
-        self.library.join("steamapps/common").join(&self.install_dir)
+        self.library
+            .join("steamapps/common")
+            .join(&self.install_dir)
     }
 
     fn appmanifest(&self) -> PathBuf {
@@ -130,8 +132,11 @@ struct DepotPlan {
     depot: u32,
     key: DepotKey,
     files: Vec<FileWork>,
-    downloads: HashMap<Vec<u8>, (Chunk, Vec<(usize, u64)>)>,
+    downloads: ChunkTargets,
 }
+
+/// Each unique chunk, keyed by its SHA-1, with every (file index, offset) it must be written to.
+type ChunkTargets = HashMap<Vec<u8>, (Chunk, Vec<(usize, u64)>)>;
 
 pub async fn run(conn: &Connection, cdn: &Cdn, job: &Job, progress: Arc<Progress>) -> Result<()> {
     let root = job.root();
@@ -169,7 +174,9 @@ pub async fn run(conn: &Connection, cdn: &Cdn, job: &Job, progress: Arc<Progress
     let plans: Vec<DepotPlan> = tokio::task::spawn_blocking(move || {
         plans
             .into_iter()
-            .map(|(key, manifest, old)| plan_depot(&root_for_plan, key, &manifest, old.as_ref(), &progress_plan))
+            .map(|(key, manifest, old)| {
+                plan_depot(&root_for_plan, key, &manifest, old.as_ref(), &progress_plan)
+            })
             .collect::<Result<Vec<_>>>()
     })
     .await??;
@@ -182,7 +189,11 @@ pub async fn run(conn: &Connection, cdn: &Cdn, job: &Job, progress: Arc<Progress
     if let Some(free) = SteamInstall::free_space(&job.library)
         && free < need
     {
-        bail!("not enough space: need {} more, {} free", human(need), human(free));
+        bail!(
+            "not enough space: need {} more, {} free",
+            human(need),
+            human(free)
+        );
     }
 
     progress.stage("Downloading");
@@ -210,7 +221,14 @@ async fn load_manifest(
         return Ok(m);
     }
     let (manifest, raw) = cdn
-        .manifest(conn, job.appid, pick.depot, pick.gid, &job.branch, Some(key))
+        .manifest(
+            conn,
+            job.appid,
+            pick.depot,
+            pick.gid,
+            &job.branch,
+            Some(key),
+        )
         .await?;
     let _ = fs::write(manifest_cache_path(pick.depot, pick.gid), raw);
     Ok(manifest)
@@ -228,7 +246,12 @@ fn cached_manifest(depot: u32, gid: u64, key: &DepotKey) -> Option<Manifest> {
         return Some(m);
     }
     let steam = SteamInstall::discover()?;
-    let raw = fs::read(steam.root.join(format!("depotcache/{depot}_{gid}.manifest"))).ok()?;
+    let raw = fs::read(
+        steam
+            .root
+            .join(format!("depotcache/{depot}_{gid}.manifest")),
+    )
+    .ok()?;
     Manifest::from_sections(&raw, Some(key)).ok()
 }
 
@@ -255,8 +278,14 @@ fn plan_depot(
     let old_by_name: HashMap<String, &FileEntry> = old
         .map(|m| m.files.iter().map(|f| (f.name.to_lowercase(), f)).collect())
         .unwrap_or_default();
-    let regular: Vec<&FileEntry> = manifest.files.iter().filter(|f| !f.is_dir() && !f.is_symlink()).collect();
-    progress.files_total.fetch_add(regular.len(), Ordering::Relaxed);
+    let regular: Vec<&FileEntry> = manifest
+        .files
+        .iter()
+        .filter(|f| !f.is_dir() && !f.is_symlink())
+        .collect();
+    progress
+        .files_total
+        .fetch_add(regular.len(), Ordering::Relaxed);
     progress
         .bytes_total
         .fetch_add(regular.iter().map(|f| f.size).sum(), Ordering::Relaxed);
@@ -270,10 +299,18 @@ fn plan_depot(
             fs::create_dir_all(parent)?;
         }
         let _ = fs::remove_file(&link);
-        std::os::unix::fs::symlink(f.link_target.as_deref().unwrap_or_default().replace('\\', "/"), &link)?;
+        std::os::unix::fs::symlink(
+            f.link_target
+                .as_deref()
+                .unwrap_or_default()
+                .replace('\\', "/"),
+            &link,
+        )?;
     }
 
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(16);
+    let threads = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .min(16);
     let next = AtomicUsize::new(0);
     let results: Mutex<Vec<(usize, Option<Vec<usize>>)>> = Mutex::new(Vec::new());
     let first_error: Mutex<Option<anyhow::Error>> = Mutex::new(None);
@@ -299,7 +336,7 @@ fn plan_depot(
     }
 
     let mut files = Vec::new();
-    let mut downloads: HashMap<Vec<u8>, (Chunk, Vec<(usize, u64)>)> = HashMap::new();
+    let mut downloads = ChunkTargets::new();
     let mut results = results.into_inner().unwrap();
     results.sort_by_key(|(i, _)| *i);
     for (i, missing) in results {
@@ -322,7 +359,12 @@ fn plan_depot(
             entry,
         });
     }
-    Ok(DepotPlan { depot: manifest.depot_id, key, files, downloads })
+    Ok(DepotPlan {
+        depot: manifest.depot_id,
+        key,
+        files,
+        downloads,
+    })
 }
 
 fn staging_path(target: &Path) -> PathBuf {
@@ -349,7 +391,10 @@ fn plan_file(
         progress.files_done.fetch_add(1, Ordering::Relaxed);
         progress.bytes_done.fetch_add(file.size, Ordering::Relaxed);
     };
-    let on_disk = fs::metadata(&target).ok().filter(|m| m.is_file()).map(|m| m.len());
+    let on_disk = fs::metadata(&target)
+        .ok()
+        .filter(|m| m.is_file())
+        .map(|m| m.len());
     if let Some(old) = old
         && old.sha_content == file.sha_content
         && on_disk == Some(file.size)
@@ -367,7 +412,10 @@ fn plan_file(
     let existing = File::open(&target).ok();
     if on_disk == Some(file.size)
         && let Some(existing) = &existing
-        && file.chunks.iter().all(|c| region_matches(existing, c.offset, c))
+        && file
+            .chunks
+            .iter()
+            .all(|c| region_matches(existing, c.offset, c))
     {
         set_mode(&target, file)?;
         done(progress);
@@ -375,18 +423,30 @@ fn plan_file(
     }
 
     let staging = staging_path(&target);
-    let staged = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&staging)?;
+    let staged = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&staging)?;
     let staged_fresh = staged.metadata()?.len() != file.size;
     if staged_fresh {
         staged.set_len(file.size)?;
     }
     let old_offsets: HashMap<&[u8], u64> = old
-        .map(|o| o.chunks.iter().map(|c| (c.sha.as_slice(), c.offset)).collect())
+        .map(|o| {
+            o.chunks
+                .iter()
+                .map(|c| (c.sha.as_slice(), c.offset))
+                .collect()
+        })
         .unwrap_or_default();
     let mut missing = Vec::new();
     for (i, c) in file.chunks.iter().enumerate() {
         if !staged_fresh && region_matches(&staged, c.offset, c) {
-            progress.bytes_done.fetch_add(c.original as u64, Ordering::Relaxed);
+            progress
+                .bytes_done
+                .fetch_add(c.original as u64, Ordering::Relaxed);
             continue;
         }
         let reused = existing.as_ref().and_then(|src| {
@@ -398,7 +458,9 @@ fn plan_file(
         match reused {
             Some(data) => {
                 staged.write_all_at(&data, c.offset)?;
-                progress.bytes_done.fetch_add(c.original as u64, Ordering::Relaxed);
+                progress
+                    .bytes_done
+                    .fetch_add(c.original as u64, Ordering::Relaxed);
             }
             None => missing.push(i),
         }
@@ -430,7 +492,8 @@ fn set_mode(path: &Path, file: &FileEntry) -> Result<()> {
 }
 
 fn finalize(staging: &Path, target: &Path, file: &FileEntry) -> Result<()> {
-    fs::rename(staging, target).with_context(|| format!("moving {} into place", target.display()))?;
+    fs::rename(staging, target)
+        .with_context(|| format!("moving {} into place", target.display()))?;
     set_mode(target, file)
 }
 
@@ -456,7 +519,8 @@ async fn download_depot(cdn: &Cdn, plan: &DepotPlan, progress: &Arc<Progress>) -
         let permit = sem.clone().acquire_owned().await?;
         let (cdn, chunk, targets) = (cdn.clone(), chunk.clone(), targets.clone());
         let (key, depot) = (plan.key, plan.depot);
-        let (files, remaining, progress) = (plan_files.clone(), remaining.clone(), progress.clone());
+        let (files, remaining, progress) =
+            (plan_files.clone(), remaining.clone(), progress.clone());
         tasks.spawn(async move {
             let _permit = permit;
             let raw = fetch_chunk(&cdn, depot, &chunk, &progress).await?;
@@ -466,8 +530,13 @@ async fn download_depot(cdn: &Cdn, plan: &DepotPlan, progress: &Arc<Progress>) -
                 let data = process_chunk(&key, &raw, &chunk)?;
                 for &(idx, offset) in &targets {
                     let (staging, target, entry) = &files[idx];
-                    OpenOptions::new().write(true).open(staging)?.write_all_at(&data, offset)?;
-                    progress.bytes_done.fetch_add(data.len() as u64, Ordering::Relaxed);
+                    OpenOptions::new()
+                        .write(true)
+                        .open(staging)?
+                        .write_all_at(&data, offset)?;
+                    progress
+                        .bytes_done
+                        .fetch_add(data.len() as u64, Ordering::Relaxed);
                     if remaining[idx].fetch_sub(1, Ordering::AcqRel) == 1 {
                         finalize(staging, target, entry)?;
                         progress.files_done.fetch_add(1, Ordering::Relaxed);
@@ -520,7 +589,9 @@ async fn fetch_chunk(cdn: &Cdn, depot: u32, chunk: &Chunk, progress: &Progress) 
     loop {
         match cdn.chunk(depot, chunk).await {
             Ok(raw) => {
-                progress.downloaded.fetch_add(raw.len() as u64, Ordering::Relaxed);
+                progress
+                    .downloaded
+                    .fetch_add(raw.len() as u64, Ordering::Relaxed);
                 return Ok(raw);
             }
             Err(e) if attempt < 4 => {
@@ -534,7 +605,11 @@ async fn fetch_chunk(cdn: &Cdn, depot: u32, chunk: &Chunk, progress: &Progress) 
 }
 
 fn remove_stale(root: &Path, old: &Manifest, new: &Manifest) {
-    let keep: HashSet<String> = new.files.iter().map(|f| f.unix_path().to_lowercase()).collect();
+    let keep: HashSet<String> = new
+        .files
+        .iter()
+        .map(|f| f.unix_path().to_lowercase())
+        .collect();
     let mut dirs = Vec::new();
     for f in &old.files {
         let rel = f.unix_path();
@@ -578,7 +653,12 @@ fn write_appmanifest(job: &Job, installed: &[(u32, u64, u64, Option<u32>)]) -> R
     if job.owner != 0 {
         state.set("LastOwner", s(job.owner.to_string()));
     }
-    for key in ["BytesToDownload", "BytesDownloaded", "BytesToStage", "BytesStaged"] {
+    for key in [
+        "BytesToDownload",
+        "BytesDownloaded",
+        "BytesToStage",
+        "BytesStaged",
+    ] {
         state.set(key, s("0".into()));
     }
     state.set("UpdateResult", s("0".into()));
@@ -598,10 +678,16 @@ fn write_appmanifest(job: &Job, installed: &[(u32, u64, u64, Option<u32>)]) -> R
         .collect();
     state.set("InstalledDepots", Kv::Obj(depots));
     if state.get("UserConfig").is_none() {
-        state.set("UserConfig", Kv::Obj(vec![("language".into(), s("english".into()))]));
+        state.set(
+            "UserConfig",
+            Kv::Obj(vec![("language".into(), s("english".into()))]),
+        );
     }
     if job.branch != "public" {
-        let mut cfg = state.get("UserConfig").cloned().unwrap_or(Kv::Obj(Vec::new()));
+        let mut cfg = state
+            .get("UserConfig")
+            .cloned()
+            .unwrap_or(Kv::Obj(Vec::new()));
         cfg.set("BetaKey", s(job.branch.clone()));
         state.set("UserConfig", cfg);
     }

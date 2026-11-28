@@ -44,15 +44,23 @@ impl Art {
     pub fn new(ctx: &Context, steam_root: Option<PathBuf>) -> Self {
         let queue: Arc<(Mutex<Vec<Request>>, Condvar)> = Arc::default();
         let (tx, results) = channel();
-        let threads = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(2, MAX_DECODE_THREADS);
+        let threads = std::thread::available_parallelism()
+            .map_or(2, |n| n.get() / 2)
+            .clamp(2, MAX_DECODE_THREADS);
         for i in 0..threads {
-            let (queue, tx, ctx, root) = (queue.clone(), tx.clone(), ctx.clone(), steam_root.clone());
+            let (queue, tx, ctx, root) =
+                (queue.clone(), tx.clone(), ctx.clone(), steam_root.clone());
             std::thread::Builder::new()
                 .name(format!("kettle-art-{i}"))
                 .spawn(move || worker(&queue, &tx, &ctx, root.as_deref()))
                 .expect("spawn art worker");
         }
-        Self { slots: HashMap::new(), frame: 0, queue, results }
+        Self {
+            slots: HashMap::new(),
+            frame: 0,
+            queue,
+            results,
+        }
     }
 
     /// Uploads finished decodes and evicts textures not drawn recently; call once per frame.
@@ -76,7 +84,11 @@ impl Art {
                 break;
             }
         }
-        let ready = self.slots.values().filter(|(s, _)| matches!(s, Slot::Ready(_))).count();
+        let ready = self
+            .slots
+            .values()
+            .filter(|(s, _)| matches!(s, Slot::Ready(_)))
+            .count();
         if ready > MAX_TEXTURES {
             let mut by_age: Vec<(Key, u64)> = self
                 .slots
@@ -125,7 +137,10 @@ impl Art {
     }
 
     pub fn pending(&self) -> usize {
-        self.slots.values().filter(|(s, _)| matches!(s, Slot::Loading)).count()
+        self.slots
+            .values()
+            .filter(|(s, _)| matches!(s, Slot::Loading))
+            .count()
     }
 
     pub fn is_missing(&self, appid: u32, kind: Kind) -> bool {
@@ -159,7 +174,8 @@ fn worker(
 
 /// Built on first use: loading TLS roots costs ~10 ms, and most covers never touch the network.
 fn http() -> Option<&'static reqwest::blocking::Client> {
-    static CLIENT: std::sync::OnceLock<Option<reqwest::blocking::Client>> = std::sync::OnceLock::new();
+    static CLIENT: std::sync::OnceLock<Option<reqwest::blocking::Client>> =
+        std::sync::OnceLock::new();
     CLIENT
         .get_or_init(|| {
             reqwest::blocking::Client::builder()
@@ -180,7 +196,10 @@ fn thumb_path(req: &Request, asset: &str, width: u32) -> PathBuf {
     for b in asset.bytes() {
         h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
     }
-    crate::paths::thumbs().join(format!("{}-{:?}-{width}-{h:016x}.qoi", req.key.0, req.key.1))
+    crate::paths::thumbs().join(format!(
+        "{}-{:?}-{width}-{h:016x}.qoi",
+        req.key.0, req.key.1
+    ))
 }
 
 /// Serves a cover from the QOI thumbnail cache (~20x faster than decoding the source), building
@@ -193,11 +212,20 @@ fn thumbnail(steam: Option<&SteamInstall>, req: &Request) -> Option<ColorImage> 
         if let Ok(data) = std::fs::read(&path)
             && let Ok((header, rgba)) = qoi::decode_to_vec(&data)
         {
-            return Some(ColorImage::from_rgba_unmultiplied([header.width as usize, header.height as usize], &rgba));
+            return Some(ColorImage::from_rgba_unmultiplied(
+                [header.width as usize, header.height as usize],
+                &rgba,
+            ));
         }
-        let Some(bytes) = load(steam, true, req.key.0, asset) else { continue };
+        let Some(bytes) = load(steam, true, req.key.0, asset) else {
+            continue;
+        };
         let image = decode(&bytes, width)?;
-        let rgba: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
+        let rgba: Vec<u8> = image
+            .pixels
+            .iter()
+            .flat_map(|c| c.to_srgba_unmultiplied())
+            .collect();
         if let Ok(encoded) = qoi::encode_to_vec(&rgba, image.size[0] as u32, image.size[1] as u32) {
             let tmp = path.with_extension("tmp");
             if std::fs::write(&tmp, encoded).is_ok() {
@@ -210,9 +238,16 @@ fn thumbnail(steam: Option<&SteamInstall>, req: &Request) -> Option<ColorImage> 
 }
 
 /// Reads artwork from Steam's own cache, then kettle's, then the Steam CDN (saving what it fetched).
-pub(crate) fn load(steam: Option<&SteamInstall>, network: bool, appid: u32, asset: &str) -> Option<Vec<u8>> {
+pub(crate) fn load(
+    steam: Option<&SteamInstall>,
+    network: bool,
+    appid: u32,
+    asset: &str,
+) -> Option<Vec<u8>> {
     if let Some(steam) = steam {
-        let direct = steam.root.join(format!("appcache/librarycache/{appid}/{asset}"));
+        let direct = steam
+            .root
+            .join(format!("appcache/librarycache/{appid}/{asset}"));
         if let Ok(b) = std::fs::read(&direct) {
             return Some(b);
         }
@@ -268,12 +303,18 @@ fn decode_jpeg_scaled(bytes: &[u8], max_width: u32) -> Option<image::DynamicImag
     dec.read_info().ok()?;
     let info = dec.info()?;
     let want_h = (info.height as u64 * max_width as u64 / info.width.max(1) as u64) as u16;
-    let (w, h) = dec.scale(max_width.min(u16::MAX as u32) as u16, want_h.max(1)).ok()?;
+    let (w, h) = dec
+        .scale(max_width.min(u16::MAX as u32) as u16, want_h.max(1))
+        .ok()?;
     let pixels = dec.decode().ok()?;
     let (w, h) = (w as u32, h as u32);
     match dec.info()?.pixel_format {
-        jpeg_decoder::PixelFormat::RGB24 => image::RgbImage::from_raw(w, h, pixels).map(image::DynamicImage::ImageRgb8),
-        jpeg_decoder::PixelFormat::L8 => image::GrayImage::from_raw(w, h, pixels).map(image::DynamicImage::ImageLuma8),
+        jpeg_decoder::PixelFormat::RGB24 => {
+            image::RgbImage::from_raw(w, h, pixels).map(image::DynamicImage::ImageRgb8)
+        }
+        jpeg_decoder::PixelFormat::L8 => {
+            image::GrayImage::from_raw(w, h, pixels).map(image::DynamicImage::ImageLuma8)
+        }
         _ => None,
     }
 }

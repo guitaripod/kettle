@@ -56,7 +56,8 @@ pub async fn apps(
             single_response: Some(false),
             ..Default::default()
         };
-        let mut stream = std::pin::pin!(conn.job_multi::<_, CMsgClientPICSProductInfoResponse>(req));
+        let mut stream =
+            std::pin::pin!(conn.job_multi::<_, CMsgClientPICSProductInfoResponse>(req));
         while let Some(res) = stream.next().await {
             let res = res?;
             let host = res.http_host.clone();
@@ -83,7 +84,11 @@ async fn app_buffer(
     host: Option<&str>,
 ) -> Option<String> {
     if let Some(buf) = &app.buffer {
-        return Some(String::from_utf8_lossy(buf).trim_end_matches('\0').to_string());
+        return Some(
+            String::from_utf8_lossy(buf)
+                .trim_end_matches('\0')
+                .to_string(),
+        );
     }
     let (host, sha) = (host?, app.sha.as_ref()?);
     let hex: String = sha.iter().map(|b| format!("{b:02x}")).collect();

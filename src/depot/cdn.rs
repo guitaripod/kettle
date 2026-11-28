@@ -48,10 +48,17 @@ impl Cdn {
             .filter(|s| matches!(s.type_(), "CDN" | "SteamCache") && !s.use_as_proxy())
             .filter(|s| s.allowed_app_ids.is_empty())
             .map(|s| {
-                let scheme = if s.https_support() == "mandatory" { "https" } else { "http" };
+                let scheme = if s.https_support() == "mandatory" {
+                    "https"
+                } else {
+                    "http"
+                };
                 (
                     s.weighted_load() as i32,
-                    Server { base: format!("{scheme}://{}", s.host()), stats: Mutex::default() },
+                    Server {
+                        base: format!("{scheme}://{}", s.host()),
+                        stats: Mutex::default(),
+                    },
                 )
             })
             .collect();
@@ -65,7 +72,10 @@ impl Cdn {
             .timeout(Duration::from_secs(120))
             .pool_max_idle_per_host(32)
             .build()?;
-        Ok(Self { servers: Arc::new(servers.into_iter().map(|(_, s)| s).collect()), http })
+        Ok(Self {
+            servers: Arc::new(servers.into_iter().map(|(_, s)| s).collect()),
+            http,
+        })
     }
 
     pub fn hosts(&self) -> Vec<String> {
@@ -73,14 +83,25 @@ impl Cdn {
     }
 
     pub async fn get_from(&self, base: &str, path: &str) -> Result<Vec<u8>> {
-        let res = self.http.get(format!("{base}/{path}")).send().await?.error_for_status()?;
+        let res = self
+            .http
+            .get(format!("{base}/{path}"))
+            .send()
+            .await?
+            .error_for_status()?;
         Ok(res.bytes().await?.to_vec())
     }
 
     fn pick(&self, avoid: Option<usize>) -> usize {
-        let stats: Vec<_> = self.servers.iter().map(|s| s.stats.lock().unwrap()).collect();
+        let stats: Vec<_> = self
+            .servers
+            .iter()
+            .map(|s| s.stats.lock().unwrap())
+            .collect();
         let usable = |i: usize| Some(i) != avoid && stats[i].failures < 3;
-        if let Some(i) = (0..stats.len()).find(|&i| usable(i) && stats[i].samples == 0 && stats[i].inflight == 0) {
+        if let Some(i) =
+            (0..stats.len()).find(|&i| usable(i) && stats[i].samples == 0 && stats[i].inflight == 0)
+        {
             drop(stats);
             self.servers[i].stats.lock().unwrap().inflight += 1;
             return i;
@@ -105,7 +126,11 @@ impl Cdn {
         match outcome {
             Some((bytes, took)) => {
                 let rate = bytes as f64 / took.as_secs_f64().max(0.001);
-                st.rate = if st.samples == 0 { rate } else { st.rate * 0.8 + rate * 0.2 };
+                st.rate = if st.samples == 0 {
+                    rate
+                } else {
+                    st.rate * 0.8 + rate * 0.2
+                };
                 st.samples += 1;
                 st.failures = 0;
             }
@@ -125,7 +150,7 @@ impl Cdn {
             let started = Instant::now();
             let result = async {
                 let res = self.http.get(&url).send().await?.error_for_status()?;
-                Ok::<_, reqwest::Error>(res.bytes().await?)
+                res.bytes().await
             }
             .await;
             match result {
@@ -169,7 +194,8 @@ impl Cdn {
     }
 
     pub async fn chunk(&self, depot: u32, chunk: &Chunk) -> Result<Vec<u8>> {
-        self.get(&format!("depot/{depot}/chunk/{}", chunk.id())).await
+        self.get(&format!("depot/{depot}/chunk/{}", chunk.id()))
+            .await
     }
 }
 

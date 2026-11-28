@@ -9,13 +9,27 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+/// Restores the default SIGPIPE action so piping output into `head` ends quietly instead of panicking.
+fn quiet_broken_pipes() {
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+}
+
 pub fn run(args: &[String]) -> Result<()> {
+    quiet_broken_pipes();
     let rt = tokio::runtime::Runtime::new()?;
     match args.first().map(String::as_str) {
         Some("installed") => {
             let steam = SteamInstall::discover().context("no Steam install found")?;
             for app in steam.installed_apps() {
-                println!("{}\t{}\t{}\t{}", app.appid, app.state_flags, human(app.size_on_disk), app.name);
+                println!(
+                    "{}\t{}\t{}\t{}",
+                    app.appid,
+                    app.state_flags,
+                    human(app.size_on_disk),
+                    app.name
+                );
             }
         }
         Some("pics") => {
@@ -29,7 +43,10 @@ pub fn run(args: &[String]) -> Result<()> {
             })?;
         }
         Some("install") => {
-            let appid: u32 = args.get(1).context("usage: install <appid> [library] [os]")?.parse()?;
+            let appid: u32 = args
+                .get(1)
+                .context("usage: install <appid> [library] [os]")?
+                .parse()?;
             let library = args.get(2).map(PathBuf::from);
             let os = args.get(3).cloned().unwrap_or_else(|| "linux".into());
             rt.block_on(install_cmd(appid, library, &os))?;
@@ -38,10 +55,22 @@ pub fn run(args: &[String]) -> Result<()> {
             let appid: u32 = args.get(1).context("usage: launch-cmd <appid>")?.parse()?;
             let steam = SteamInstall::discover().context("no Steam install found")?;
             let games = crate::library::build(Some(&steam), &crate::library::Cache::load(), None);
-            let game = games.iter().find(|g| g.appid == appid).context("not in library")?;
+            let game = games
+                .iter()
+                .find(|g| g.appid == appid)
+                .context("not in library")?;
             let cmd = crate::launch::direct_command(&steam, game)?;
-            println!("cwd {}", cmd.get_current_dir().map(|p| p.display().to_string()).unwrap_or_default());
-            println!("{} {:?}", cmd.get_program().to_string_lossy(), cmd.get_args().collect::<Vec<_>>());
+            println!(
+                "cwd {}",
+                cmd.get_current_dir()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default()
+            );
+            println!(
+                "{} {:?}",
+                cmd.get_program().to_string_lossy(),
+                cmd.get_args().collect::<Vec<_>>()
+            );
         }
         Some("bench") => crate::bench::run(&args[1..])?,
         Some("--version" | "-V") => println!("kettle {}", env!("CARGO_PKG_VERSION")),
@@ -68,7 +97,10 @@ async fn install_cmd(appid: u32, library: Option<PathBuf>, os: &str) -> Result<(
         .context("Steam returned no product info")?;
     let library = match library {
         Some(l) => l,
-        None => SteamInstall::discover().context("no Steam install found")?.libraries[0].clone(),
+        None => SteamInstall::discover()
+            .context("no Steam install found")?
+            .libraries[0]
+            .clone(),
     };
     std::fs::create_dir_all(library.join("steamapps/common"))?;
     let depots = install::pick_depots(&app.kv, os, "english", "public");

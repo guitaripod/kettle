@@ -55,16 +55,26 @@ fn direct(steam: &SteamInstall, game: &Game) -> Result<()> {
 
 pub fn direct_command(steam: &SteamInstall, game: &Game) -> Result<Command> {
     let installed = game.installed.as_ref().context("not installed")?;
-    let meta = game.meta.as_ref().context("no product info yet; sign in or refresh")?;
+    let meta = game
+        .meta
+        .as_ref()
+        .context("no product info yet; sign in or refresh")?;
     let root = installed.path();
     let pick = |os: &str| {
         let candidates = |any_branch: bool| {
             meta.launch
                 .iter()
-                .filter(move |l| any_branch || l.betakey.is_empty() || l.betakey == installed.beta_key)
+                .filter(move |l| {
+                    any_branch || l.betakey.is_empty() || l.betakey == installed.beta_key
+                })
                 .filter(|l| l.oslist.is_empty() || l.oslist.split(',').any(|o| o.trim() == os))
                 .filter(|l| root.join(l.executable.replace('\\', "/")).exists())
-                .min_by_key(|l| (!matches!(l.kind.as_str(), "" | "default" | "none"), l.oslist.is_empty()))
+                .min_by_key(|l| {
+                    (
+                        !matches!(l.kind.as_str(), "" | "default" | "none"),
+                        l.oslist.is_empty(),
+                    )
+                })
                 .cloned()
         };
         candidates(false).or_else(|| candidates(true))
@@ -82,7 +92,9 @@ pub fn direct_command(steam: &SteamInstall, game: &Game) -> Result<Command> {
         root.join(entry.workingdir.replace('\\', "/"))
     };
     let mut argv: Vec<String> = Vec::new();
-    let compat_data = installed.library.join(format!("steamapps/compatdata/{}", game.appid));
+    let compat_data = installed
+        .library
+        .join(format!("steamapps/compatdata/{}", game.appid));
     if windows {
         let proton = resolve_proton(steam, game.appid).context("no Proton installed")?;
         if let Some(runtime) = runtime_for(steam, &proton.require_tool) {
@@ -160,13 +172,21 @@ pub fn resolve_proton(steam: &SteamInstall, appid: u32) -> Option<Proton> {
         .find(|n| !n.is_empty());
     let chosen = wanted
         .and_then(|w| tools.iter().find(|(name, _)| *name == w))
-        .or_else(|| tools.iter().filter(|(n, _)| n.starts_with("proton_")).max_by_key(|(n, _)| proton_rank(n)))?;
+        .or_else(|| {
+            tools
+                .iter()
+                .filter(|(n, _)| n.starts_with("proton_"))
+                .max_by_key(|(n, _)| proton_rank(n))
+        })?;
     let manifest = fs::read_to_string(chosen.1.join("toolmanifest.vdf")).unwrap_or_default();
     let require_tool = vdf::parse(&manifest)
         .str_at("manifest/require_tool_appid")
         .unwrap_or_default()
         .to_string();
-    Some(Proton { dir: chosen.1.clone(), require_tool })
+    Some(Proton {
+        dir: chosen.1.clone(),
+        require_tool,
+    })
 }
 
 fn proton_rank(name: &str) -> (u32, u32) {
@@ -184,7 +204,9 @@ fn proton_rank(name: &str) -> (u32, u32) {
 pub fn compat_tools(steam: &SteamInstall) -> Vec<(String, PathBuf)> {
     let mut tools = Vec::new();
     for lib in &steam.libraries {
-        let Ok(dir) = fs::read_dir(lib.join("steamapps/common")) else { continue };
+        let Ok(dir) = fs::read_dir(lib.join("steamapps/common")) else {
+            continue;
+        };
         for e in dir.flatten() {
             let path = e.path();
             if !path.join("proton").is_file() {
@@ -194,13 +216,24 @@ pub fn compat_tools(steam: &SteamInstall) -> Vec<(String, PathBuf)> {
             tools.push((official_tool_name(&dirname), path));
         }
     }
-    for base in [steam.root.join("compatibilitytools.d"), PathBuf::from("/usr/share/steam/compatibilitytools.d")] {
-        let Ok(dir) = fs::read_dir(base) else { continue };
+    for base in [
+        steam.root.join("compatibilitytools.d"),
+        PathBuf::from("/usr/share/steam/compatibilitytools.d"),
+    ] {
+        let Ok(dir) = fs::read_dir(base) else {
+            continue;
+        };
         for e in dir.flatten() {
             let path = e.path();
-            let Ok(text) = fs::read_to_string(path.join("compatibilitytool.vdf")) else { continue };
+            let Ok(text) = fs::read_to_string(path.join("compatibilitytool.vdf")) else {
+                continue;
+            };
             let kv = vdf::parse(&text);
-            for (name, _) in kv.path("compatibilitytools/compat_tools").map(Kv::entries).unwrap_or_default() {
+            for (name, _) in kv
+                .path("compatibilitytools/compat_tools")
+                .map(Kv::entries)
+                .unwrap_or_default()
+            {
                 tools.push((name.clone(), path.clone()));
             }
         }
@@ -250,7 +283,10 @@ fn runtime_named(steam: &SteamInstall, name: &str) -> Option<PathBuf> {
 
 fn runtime_entry(runtime: &Path) -> Vec<String> {
     vec![
-        runtime.join("_v2-entry-point").to_string_lossy().into_owned(),
+        runtime
+            .join("_v2-entry-point")
+            .to_string_lossy()
+            .into_owned(),
         "--verb=waitforexitandrun".into(),
         "--".into(),
     ]
@@ -258,15 +294,22 @@ fn runtime_entry(runtime: &Path) -> Vec<String> {
 
 /// The user's per-game launch options from Steam's localconfig.vdf.
 pub fn launch_options(steam: &SteamInstall, appid: u32) -> Option<String> {
-    let user = steam.users().into_iter().find(|u| u.most_recent).or_else(|| steam.users().into_iter().next())?;
-    let path = steam
-        .root
-        .join(format!("userdata/{}/config/localconfig.vdf", user.steam_id & 0xffff_ffff));
+    let user = steam
+        .users()
+        .into_iter()
+        .find(|u| u.most_recent)
+        .or_else(|| steam.users().into_iter().next())?;
+    let path = steam.root.join(format!(
+        "userdata/{}/config/localconfig.vdf",
+        user.steam_id & 0xffff_ffff
+    ));
     let kv = vdf::parse(&fs::read_to_string(path).ok()?);
     let apps = kv
         .path("UserLocalConfigStore/Software/Valve/Steam/apps")
         .or_else(|| kv.path("UserLocalConfigStore/Software/valve/Steam/apps"))?;
-    apps.get(&appid.to_string())?.str_at("LaunchOptions").map(str::to_string)
+    apps.get(&appid.to_string())?
+        .str_at("LaunchOptions")
+        .map(str::to_string)
 }
 
 fn split_args(s: &str) -> Vec<String> {
@@ -301,7 +344,10 @@ mod tests {
     #[test]
     fn names_official_proton_dirs() {
         assert_eq!(official_tool_name("Proton 9.0"), "proton_9");
-        assert_eq!(official_tool_name("Proton - Experimental"), "proton_experimental");
+        assert_eq!(
+            official_tool_name("Proton - Experimental"),
+            "proton_experimental"
+        );
         assert_eq!(official_tool_name("Proton 10.0"), "proton_10");
     }
 

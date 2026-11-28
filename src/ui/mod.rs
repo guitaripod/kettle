@@ -17,7 +17,9 @@ use std::time::{Duration, Instant};
 /// With `KETTLE_TRACE` set, prints a start-up milestone in milliseconds since launch.
 pub fn mark(label: &str) {
     if std::env::var_os("KETTLE_TRACE").is_some() {
-        let since = crate::STARTED.get().map_or(0.0, |s| s.elapsed().as_secs_f64() * 1000.0);
+        let since = crate::STARTED
+            .get()
+            .map_or(0.0, |s| s.elapsed().as_secs_f64() * 1000.0);
         eprintln!("trace: {label} at {since:.1} ms");
     }
 }
@@ -112,13 +114,22 @@ pub struct KettleApp {
 
 impl KettleApp {
     fn new(ctx: &egui::Context, settings: Settings) -> Self {
-        let games = replicate_for_bench(library::build(SteamInstall::discover().as_ref(), &Cache::load(), None));
+        let games = replicate_for_bench(library::build(
+            SteamInstall::discover().as_ref(),
+            &Cache::load(),
+            None,
+        ));
         let waker_ctx = ctx.clone();
         let backend = backend::spawn(Arc::new(move || waker_ctx.request_repaint()));
         Self::with_backend(ctx, settings, backend, games)
     }
 
-    fn with_backend(ctx: &egui::Context, settings: Settings, backend: Handle, games: Vec<Game>) -> Self {
+    fn with_backend(
+        ctx: &egui::Context,
+        settings: Settings,
+        backend: Handle,
+        games: Vec<Game>,
+    ) -> Self {
         ctx.set_theme(egui::Theme::Dark);
         theme::apply(ctx);
         let steam = SteamInstall::discover();
@@ -156,7 +167,8 @@ impl KettleApp {
             traced: 0,
             fitted: false,
             uploads: 0,
-            frame_trace: (std::env::var("KETTLE_TRACE").as_deref() == Ok("frames")).then(FrameTrace::default),
+            frame_trace: (std::env::var("KETTLE_TRACE").as_deref() == Ok("frames"))
+                .then(FrameTrace::default),
         }
     }
 
@@ -186,7 +198,13 @@ impl KettleApp {
                 }
                 Event::SignedIn { account, steam_id } => {
                     self.account = Some((account, steam_id));
-                    self.login = LoginForm { open: false, account: String::new(), password: String::new(), busy: false, qr: None };
+                    self.login = LoginForm {
+                        open: false,
+                        account: String::new(),
+                        password: String::new(),
+                        busy: false,
+                        qr: None,
+                    };
                     self.guard = None;
                     self.send(Cmd::CancelQr);
                 }
@@ -200,7 +218,13 @@ impl KettleApp {
                 Event::DownloadStarted { appid, progress } => {
                     self.downloads.insert(
                         appid,
-                        DownloadUi { progress, sample: (Instant::now(), 0), speed: 0.0, error: None, finished: false },
+                        DownloadUi {
+                            progress,
+                            sample: (Instant::now(), 0),
+                            speed: 0.0,
+                            error: None,
+                            finished: false,
+                        },
                     );
                 }
                 Event::DownloadFinished { appid, error } => {
@@ -246,7 +270,11 @@ impl KettleApp {
             let dt = now.duration_since(d.sample.0).as_secs_f64();
             if dt >= 0.5 {
                 let rate = (bytes.saturating_sub(d.sample.1)) as f64 / dt;
-                d.speed = if d.speed == 0.0 { rate } else { d.speed * 0.6 + rate * 0.4 };
+                d.speed = if d.speed == 0.0 {
+                    rate
+                } else {
+                    d.speed * 0.6 + rate * 0.4
+                };
                 d.sample = (now, bytes);
             }
         }
@@ -269,18 +297,27 @@ impl KettleApp {
                 Filter::Updates => g.update_available(),
                 Filter::NotInstalled => g.installed.is_none(),
             })
-            .filter(|(_, g)| needle.is_empty() || g.search_key.contains(&needle) || needle.parse() == Ok(g.appid))
+            .filter(|(_, g)| {
+                needle.is_empty() || g.search_key.contains(&needle) || needle.parse() == Ok(g.appid)
+            })
             .map(|(i, _)| i)
             .collect();
         let games = &self.games;
         match self.settings.sort {
             Sort::Name => {}
             Sort::LastPlayed => idx.sort_by_key(|&i| std::cmp::Reverse(games[i].stats.last_played)),
-            Sort::Playtime => idx.sort_by_key(|&i| std::cmp::Reverse(games[i].stats.playtime_minutes)),
-            Sort::Size => idx.sort_by_key(|&i| std::cmp::Reverse(games[i].installed.as_ref().map_or(0, |a| a.size_on_disk))),
+            Sort::Playtime => {
+                idx.sort_by_key(|&i| std::cmp::Reverse(games[i].stats.playtime_minutes))
+            }
+            Sort::Size => idx.sort_by_key(|&i| {
+                std::cmp::Reverse(games[i].installed.as_ref().map_or(0, |a| a.size_on_disk))
+            }),
         }
         self.visible = idx;
-        if self.selected.is_none_or(|s| !self.visible.iter().any(|&i| self.games[i].appid == s)) {
+        if self
+            .selected
+            .is_none_or(|s| !self.visible.iter().any(|&i| self.games[i].appid == s))
+        {
             self.selected = self.visible.first().map(|&i| self.games[i].appid);
         }
     }
@@ -295,8 +332,11 @@ impl KettleApp {
     }
 
     fn primary_action(&mut self, appid: u32) {
-        let Some(game) = self.game(appid).cloned() else { return };
-        let downloading = self.downloads.get(&appid).is_some_and(|d| !d.finished) || self.queue.contains(&appid);
+        let Some(game) = self.game(appid).cloned() else {
+            return;
+        };
+        let downloading =
+            self.downloads.get(&appid).is_some_and(|d| !d.finished) || self.queue.contains(&appid);
         if downloading {
             return;
         }
@@ -326,11 +366,18 @@ impl KettleApp {
             return self.toast("No Steam library folder found", true);
         };
         self.downloads.remove(&appid);
-        self.send(Cmd::Install { appid, library, prefer_native: self.settings.prefer_native });
+        self.send(Cmd::Install {
+            appid,
+            library,
+            prefer_native: self.settings.prefer_native,
+        });
     }
 
     fn modal_open(&self) -> bool {
-        self.login.open || self.guard.is_some() || self.confirm_uninstall.is_some() || self.show_settings
+        self.login.open
+            || self.guard.is_some()
+            || self.confirm_uninstall.is_some()
+            || self.show_settings
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
@@ -379,15 +426,17 @@ impl KettleApp {
             self.selected = Some(self.games[self.visible[next]].appid);
             self.keyboard_moved = true;
         }
-        if enter
-            && let Some(s) = self.selected
-        {
+        if enter && let Some(s) = self.selected {
             self.primary_action(s);
         }
     }
 
     fn apply_scale(&mut self, ctx: &egui::Context) {
-        let want = if self.settings.ui_scale > 0.0 { self.settings.ui_scale } else { 1.0 };
+        let want = if self.settings.ui_scale > 0.0 {
+            self.settings.ui_scale
+        } else {
+            1.0
+        };
         if (ctx.zoom_factor() - want).abs() > 0.001 {
             ctx.set_zoom_factor(want);
         }
@@ -407,14 +456,20 @@ impl KettleApp {
         self.drain_events();
         self.update_speeds();
         self.apply_scale(ctx);
-        self.toasts.retain(|(_, error, at)| at.elapsed() < Duration::from_secs(if *error { 9 } else { 4 }));
+        self.toasts.retain(|(_, error, at)| {
+            at.elapsed() < Duration::from_secs(if *error { 9 } else { 4 })
+        });
         if self.active_download().is_some() || !self.toasts.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
-        if self.downloads.values().any(|d| d.finished && d.error.is_none())
+        if self
+            .downloads
+            .values()
+            .any(|d| d.finished && d.error.is_none())
             && self.downloads.len() > 8
         {
-            self.downloads.retain(|_, d| !d.finished || d.error.is_some());
+            self.downloads
+                .retain(|_, d| !d.finished || d.error.is_some());
         }
     }
 
@@ -446,7 +501,9 @@ impl KettleApp {
 
     /// With `KETTLE_TRACE=frames`, reports frame pacing and UI CPU time for each burst of animation.
     fn trace_frame(&mut self, started: Instant) {
-        let Some(t) = self.frame_trace.as_mut() else { return };
+        let Some(t) = self.frame_trace.as_mut() else {
+            return;
+        };
         let cpu = started.elapsed().as_secs_f64() * 1000.0;
         if let Some(prev) = t.last
             && started.duration_since(prev) < Duration::from_millis(100)
@@ -460,7 +517,8 @@ impl KettleApp {
                     self.art.pending()
                 );
             }
-            t.intervals.push(started.duration_since(prev).as_secs_f64() * 1000.0);
+            t.intervals
+                .push(started.duration_since(prev).as_secs_f64() * 1000.0);
             t.cpu.push(cpu);
         }
         t.last = Some(started);
@@ -489,7 +547,9 @@ impl KettleApp {
         if self.fitted {
             return;
         }
-        let Some(monitor) = ctx.input(|i| i.viewport().monitor_size) else { return };
+        let Some(monitor) = ctx.input(|i| i.viewport().monitor_size) else {
+            return;
+        };
         self.fitted = true;
         if monitor.x < 1600.0 || monitor.y < 950.0 {
             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
@@ -501,7 +561,9 @@ impl KettleApp {
         if self.traced >= 2 || std::env::var_os("KETTLE_TRACE").is_none() {
             return;
         }
-        let since = crate::STARTED.get().map_or(0.0, |s| s.elapsed().as_secs_f64() * 1000.0);
+        let since = crate::STARTED
+            .get()
+            .map_or(0.0, |s| s.elapsed().as_secs_f64() * 1000.0);
         if self.traced == 0 {
             eprintln!("trace: first frame at {since:.1} ms");
             self.traced = 1;
@@ -531,7 +593,10 @@ impl eframe::App for KettleApp {
 
 /// `KETTLE_BENCH_GAMES=n` pads the library to `n` entries by repeating real ones, to profile big libraries.
 fn replicate_for_bench(real: Vec<Game>) -> Vec<Game> {
-    let Some(n) = std::env::var("KETTLE_BENCH_GAMES").ok().and_then(|v| v.parse::<usize>().ok()) else {
+    let Some(n) = std::env::var("KETTLE_BENCH_GAMES")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    else {
         return real;
     };
     if real.is_empty() {
@@ -556,7 +621,11 @@ fn window_icon() -> egui::IconData {
     let img = image::load_from_memory(include_bytes!("../../assets/kettle-128.png"))
         .map(|i| i.to_rgba8())
         .unwrap_or_default();
-    egui::IconData { width: img.width(), height: img.height(), rgba: img.into_raw() }
+    egui::IconData {
+        width: img.width(),
+        height: img.height(),
+        rgba: img.into_raw(),
+    }
 }
 
 fn qr_modules(url: &str) -> Option<(Vec<bool>, usize)> {
