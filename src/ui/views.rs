@@ -43,89 +43,137 @@ pub fn top_bar(app: &mut KettleApp, ui: &mut Ui) {
     egui::Panel::top("top")
         .frame(egui::Frame::new().fill(BG).inner_margin(Margin::symmetric(14, 10)))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("kettle").size(20.0).strong().color(ACCENT));
-                ui.add_space(12.0);
-                for (view, label) in [(View::Library, "Library"), (View::Downloads, "Downloads")] {
-                    let count = if view == View::Downloads {
-                        app.queue.len() + usize::from(app.active_download().is_some())
+            let width = ui.available_width();
+            let narrow = width < 1000.0;
+            let account = app.account.as_ref().map(|(name, _)| name.clone());
+            let mut action = None;
+            egui::Sides::new().shrink_left().show(
+                ui,
+                |ui| {
+                    if width >= 760.0 {
+                        ui.label(RichText::new("kettle").size(20.0).strong().color(ACCENT));
+                        ui.add_space(8.0);
+                    }
+                    view_tabs(app, ui);
+                    ui.add_space(8.0);
+                    search_box(app, ui, if narrow { 150.0 } else { 220.0 });
+                    if narrow {
+                        ui.menu_button("View", |ui| {
+                            filter_choices(app, ui);
+                            ui.separator();
+                            sort_choices(app, ui);
+                        });
                     } else {
-                        0
-                    };
-                    let text = if count > 0 { format!("{label} ({count})") } else { label.to_string() };
-                    let selected = app.view == view;
-                    let rich = RichText::new(text).size(15.0).color(if selected { TEXT } else { MUTED });
-                    if ui.add(egui::Button::new(rich).frame(selected)).clicked() {
-                        app.view = view;
+                        egui::ComboBox::from_id_salt("filter")
+                            .selected_text(filter_label(app.settings.filter))
+                            .show_ui(ui, |ui| filter_choices(app, ui));
+                        egui::ComboBox::from_id_salt("sort")
+                            .selected_text(sort_label(app.settings.sort))
+                            .show_ui(ui, |ui| sort_choices(app, ui));
                     }
+                },
+                |ui| action = account_controls(account.as_deref(), ui),
+            );
+            match action {
+                Some(AccountAction::Settings) => app.show_settings = true,
+                Some(AccountAction::SignIn) => {
+                    app.login.open = true;
+                    app.send(Cmd::StartQr);
                 }
-                ui.add_space(12.0);
-                let search = ui.add(
-                    TextEdit::singleline(&mut app.search)
-                        .id(egui::Id::unique("search"))
-                        .hint_text("Search  /")
-                        .desired_width(220.0),
-                );
-                if app.focus_search {
-                    search.request_focus();
-                    app.focus_search = false;
-                }
-                if search.changed() {
-                    app.dirty = true;
-                    app.view = View::Library;
-                }
-                if search.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) && !app.search.is_empty() {
-                    app.search.clear();
-                    app.dirty = true;
-                }
-                egui::ComboBox::from_id_salt("filter")
-                    .selected_text(filter_label(app.settings.filter))
-                    .show_ui(ui, |ui| {
-                        for f in [Filter::All, Filter::Installed, Filter::Updates, Filter::NotInstalled] {
-                            if ui.selectable_value(&mut app.settings.filter, f, filter_label(f)).changed() {
-                                app.dirty = true;
-                                app.settings.save();
-                            }
-                        }
-                    });
-                egui::ComboBox::from_id_salt("sort")
-                    .selected_text(sort_label(app.settings.sort))
-                    .show_ui(ui, |ui| {
-                        for s in [Sort::Name, Sort::LastPlayed, Sort::Playtime, Sort::Size] {
-                            if ui.selectable_value(&mut app.settings.sort, s, sort_label(s)).changed() {
-                                app.dirty = true;
-                                app.settings.save();
-                            }
-                        }
-                    });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("Settings").clicked() {
-                        app.show_settings = true;
-                    }
-                    match &app.account {
-                        Some((name, _)) => {
-                            let name = name.clone();
-                            ui.menu_button(RichText::new(name).color(TEXT), |ui| {
-                                if ui.button("Refresh library").clicked() {
-                                    app.send(Cmd::Refresh);
-                                    ui.close();
-                                }
-                                if ui.button("Sign out").clicked() {
-                                    app.send(Cmd::Logout);
-                                    ui.close();
-                                }
-                            });
-                        }
-                        None => {
-                            if ui.button(RichText::new("Sign in").color(ACCENT)).clicked() {
-                                app.login.open = true;
-                                app.send(Cmd::StartQr);
-                            }
-                        }
-                    }
-                });
-            });
+                Some(AccountAction::Refresh) => app.send(Cmd::Refresh),
+                Some(AccountAction::SignOut) => app.send(Cmd::Logout),
+                None => {}
+            }
         });
+}
+
+enum AccountAction {
+    Settings,
+    SignIn,
+    Refresh,
+    SignOut,
+}
+
+fn view_tabs(app: &mut KettleApp, ui: &mut Ui) {
+    for (view, label) in [(View::Library, "Library"), (View::Downloads, "Downloads")] {
+        let count = if view == View::Downloads {
+            app.queue.len() + usize::from(app.active_download().is_some())
+        } else {
+            0
+        };
+        let text = if count > 0 { format!("{label} ({count})") } else { label.to_string() };
+        let selected = app.view == view;
+        let rich = RichText::new(text).size(15.0).color(if selected { TEXT } else { MUTED });
+        if ui.add(egui::Button::new(rich).frame(selected)).clicked() {
+            app.view = view;
+        }
+    }
+}
+
+fn search_box(app: &mut KettleApp, ui: &mut Ui, width: f32) {
+    let search = ui.add(
+        TextEdit::singleline(&mut app.search)
+            .id(egui::Id::unique("search"))
+            .hint_text("Search  /")
+            .desired_width(width),
+    );
+    if app.focus_search {
+        search.request_focus();
+        app.focus_search = false;
+    }
+    if search.changed() {
+        app.dirty = true;
+        app.view = View::Library;
+    }
+    if search.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) && !app.search.is_empty() {
+        app.search.clear();
+        app.dirty = true;
+    }
+}
+
+fn filter_choices(app: &mut KettleApp, ui: &mut Ui) {
+    for f in [Filter::All, Filter::Installed, Filter::Updates, Filter::NotInstalled] {
+        if ui.selectable_value(&mut app.settings.filter, f, filter_label(f)).changed() {
+            app.dirty = true;
+            app.settings.save();
+        }
+    }
+}
+
+fn sort_choices(app: &mut KettleApp, ui: &mut Ui) {
+    for s in [Sort::Name, Sort::LastPlayed, Sort::Playtime, Sort::Size] {
+        if ui.selectable_value(&mut app.settings.sort, s, sort_label(s)).changed() {
+            app.dirty = true;
+            app.settings.save();
+        }
+    }
+}
+
+fn account_controls(account: Option<&str>, ui: &mut Ui) -> Option<AccountAction> {
+    let mut action = None;
+    if ui.button("Settings").clicked() {
+        action = Some(AccountAction::Settings);
+    }
+    match account {
+        Some(name) => {
+            ui.menu_button(RichText::new(name).color(TEXT), |ui| {
+                if ui.button("Refresh library").clicked() {
+                    action = Some(AccountAction::Refresh);
+                    ui.close();
+                }
+                if ui.button("Sign out").clicked() {
+                    action = Some(AccountAction::SignOut);
+                    ui.close();
+                }
+            });
+        }
+        None => {
+            if ui.button(RichText::new("Sign in").color(ACCENT)).clicked() {
+                action = Some(AccountAction::SignIn);
+            }
+        }
+    }
+    action
 }
 
 fn filter_label(f: Filter) -> &'static str {

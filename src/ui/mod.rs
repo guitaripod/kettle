@@ -84,6 +84,7 @@ pub struct KettleApp {
     confirm_uninstall: Option<u32>,
     show_settings: bool,
     traced: u8,
+    fitted: bool,
 }
 
 impl KettleApp {
@@ -130,6 +131,7 @@ impl KettleApp {
             confirm_uninstall: None,
             show_settings: false,
             traced: 0,
+            fitted: false,
         }
     }
 
@@ -376,6 +378,7 @@ impl KettleApp {
     }
 
     pub fn tick(&mut self, ctx: &egui::Context) {
+        self.fit_small_screen(ctx);
         self.drain_events();
         self.update_speeds();
         self.apply_scale(ctx);
@@ -410,6 +413,18 @@ impl KettleApp {
         views::settings_modal(self, &ctx);
         views::toasts(self, &ctx);
         self.trace_startup();
+    }
+
+    /// Maximises once on screens the default window would not fit comfortably, like the Deck's.
+    fn fit_small_screen(&mut self, ctx: &egui::Context) {
+        if self.fitted {
+            return;
+        }
+        let Some(monitor) = ctx.input(|i| i.viewport().monitor_size) else { return };
+        self.fitted = true;
+        if monitor.x < 1600.0 || monitor.y < 950.0 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+        }
     }
 
     /// With `KETTLE_TRACE` set, prints when the first frame and the first full screen of covers land.
