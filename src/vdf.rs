@@ -109,58 +109,6 @@ fn parse_table(lexer: &mut Lexer) -> Vec<(String, Kv)> {
     items
 }
 
-/// Parses binary KeyValues (package info, shortcuts.vdf); numbers become decimal strings.
-pub fn parse_binary(data: &[u8]) -> Kv {
-    let mut pos = 0;
-    Kv::Obj(binary_table(data, &mut pos))
-}
-
-fn binary_table(data: &[u8], pos: &mut usize) -> Vec<(String, Kv)> {
-    let mut items = Vec::new();
-    while let Some(&kind) = data.get(*pos) {
-        *pos += 1;
-        if kind == 8 || kind == 11 {
-            break;
-        }
-        let Some(key) = cstr(data, pos) else { break };
-        let value = match kind {
-            0 => Kv::Obj(binary_table(data, pos)),
-            1 => match cstr(data, pos) {
-                Some(s) => Kv::Str(s),
-                None => break,
-            },
-            2 | 4 | 6 => match take::<4>(data, pos) {
-                Some(b) => Kv::Str(i32::from_le_bytes(b).to_string()),
-                None => break,
-            },
-            3 => match take::<4>(data, pos) {
-                Some(b) => Kv::Str(f32::from_le_bytes(b).to_string()),
-                None => break,
-            },
-            7 | 10 => match take::<8>(data, pos) {
-                Some(b) => Kv::Str(u64::from_le_bytes(b).to_string()),
-                None => break,
-            },
-            _ => break,
-        };
-        items.push((key, value));
-    }
-    items
-}
-
-fn cstr(data: &[u8], pos: &mut usize) -> Option<String> {
-    let rest = data.get(*pos..)?;
-    let end = rest.iter().position(|&b| b == 0)?;
-    *pos += end + 1;
-    Some(String::from_utf8_lossy(&rest[..end]).into_owned())
-}
-
-fn take<const N: usize>(data: &[u8], pos: &mut usize) -> Option<[u8; N]> {
-    let bytes = data.get(*pos..*pos + N)?.try_into().ok()?;
-    *pos += N;
-    Some(bytes)
-}
-
 enum Token {
     Text(String),
     Open,

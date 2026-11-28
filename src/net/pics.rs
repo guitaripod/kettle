@@ -5,7 +5,7 @@ use steam_vent::{Connection, ConnectionTrait};
 use steam_vent_proto::steammessages_clientserver_appinfo::{
     CMsgClientPICSAccessTokenRequest, CMsgClientPICSAccessTokenResponse,
     CMsgClientPICSProductInfoRequest, CMsgClientPICSProductInfoResponse,
-    cmsg_client_picsproduct_info_request::{AppInfo as AppRequest, PackageInfo as PackageRequest},
+    cmsg_client_picsproduct_info_request::AppInfo as AppRequest,
 };
 use tokio_stream::StreamExt;
 
@@ -71,34 +71,6 @@ pub async fn apps(
                     change_number: app.change_number(),
                     kv,
                 });
-            }
-        }
-    }
-    Ok(out)
-}
-
-/// Product info for packages (licenses), used to map what an account owns to apps and depots.
-pub async fn packages(conn: &Connection, packages: &[(u32, u64)]) -> Result<Vec<(u32, Vec<u8>)>> {
-    let mut out = Vec::new();
-    for chunk in packages.chunks(BATCH) {
-        let req = CMsgClientPICSProductInfoRequest {
-            packages: chunk
-                .iter()
-                .map(|&(id, token)| PackageRequest {
-                    packageid: Some(id),
-                    access_token: Some(token),
-                    ..Default::default()
-                })
-                .collect(),
-            meta_data_only: Some(false),
-            ..Default::default()
-        };
-        let mut stream = std::pin::pin!(conn.job_multi::<_, CMsgClientPICSProductInfoResponse>(req));
-        while let Some(res) = stream.next().await {
-            for pkg in res?.packages {
-                if let Some(buf) = pkg.buffer.clone() {
-                    out.push((pkg.packageid(), buf));
-                }
             }
         }
     }

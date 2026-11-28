@@ -63,7 +63,6 @@ impl FileEntry {
 #[derive(Debug, Clone)]
 pub struct Manifest {
     pub depot_id: u32,
-    pub gid: u64,
     pub original_size: u64,
     pub files: Vec<FileEntry>,
 }
@@ -137,7 +136,6 @@ impl Manifest {
         files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
         Ok(Self {
             depot_id: metadata.depot_id(),
-            gid: metadata.gid_manifest(),
             original_size: metadata.cb_disk_original(),
             files,
         })

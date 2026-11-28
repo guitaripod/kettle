@@ -22,7 +22,6 @@ const STAGING_SUFFIX: &str = ".kettle-part";
 pub struct DepotPick {
     pub depot: u32,
     pub gid: u64,
-    pub size: u64,
     pub dlc: Option<u32>,
 }
 
@@ -53,15 +52,17 @@ pub fn pick_depots(app: &Kv, os: &str, language: &str, branch: &str) -> Vec<Depo
             if field("lowviolence") == Some("1") {
                 return None;
             }
-            let gid = d
-                .str_at(&format!("manifests/{branch}/gid"))
-                .or_else(|| d.str_at(&format!("manifests/{branch}")))?
+            let gid = [branch, "public"]
+                .iter()
+                .find_map(|b| {
+                    d.str_at(&format!("manifests/{b}/gid"))
+                        .or_else(|| d.str_at(&format!("manifests/{b}")))
+                })?
                 .parse()
                 .ok()?;
             Some(DepotPick {
                 depot,
                 gid,
-                size: d.u64_at(&format!("manifests/{branch}/size")).unwrap_or(0),
                 dlc: d.u64_at("dlcappid").map(|v| v as u32),
             })
         })

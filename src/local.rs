@@ -20,8 +20,7 @@ pub struct InstalledApp {
     pub state_flags: u32,
     pub size_on_disk: u64,
     pub build_id: u64,
-    pub bytes_to_download: u64,
-    pub bytes_downloaded: u64,
+    pub beta_key: String,
 }
 
 impl InstalledApp {
@@ -35,9 +34,10 @@ impl InstalledApp {
             .join(format!("appmanifest_{}.acf", self.appid))
     }
 
-    /// StateFlags bit 4 is "fully installed"; anything else means pending work.
+    /// Fully installed (4) with no update required, missing or corrupt files, or update in flight.
     pub fn is_ready(&self) -> bool {
-        self.state_flags & 4 != 0 && self.state_flags & !(4 | 0x200) == 0
+        const PENDING: u32 = 2 | 32 | 128 | 256 | 512 | 1024 | 2048;
+        self.state_flags & 4 != 0 && self.state_flags & PENDING == 0
     }
 }
 
@@ -45,7 +45,6 @@ impl InstalledApp {
 #[derive(Debug, Clone)]
 pub struct LocalUser {
     pub steam_id: u64,
-    pub account_name: String,
     pub persona_name: String,
     pub most_recent: bool,
 }
@@ -101,7 +100,6 @@ impl SteamInstall {
             .filter_map(|(id, user)| {
                 Some(LocalUser {
                     steam_id: id.parse().ok()?,
-                    account_name: user.str_at("AccountName")?.to_string(),
                     persona_name: user.str_at("PersonaName").unwrap_or_default().to_string(),
                     most_recent: user.str_at("MostRecent") == Some("1"),
                 })
@@ -221,7 +219,10 @@ fn parse_manifest(library: &Path, text: &str) -> Option<InstalledApp> {
         state_flags: st.u64_at("StateFlags").unwrap_or(0) as u32,
         size_on_disk: st.u64_at("SizeOnDisk").unwrap_or(0),
         build_id: st.u64_at("buildid").unwrap_or(0),
-        bytes_to_download: st.u64_at("BytesToDownload").unwrap_or(0),
-        bytes_downloaded: st.u64_at("BytesDownloaded").unwrap_or(0),
+        beta_key: st
+            .str_at("UserConfig/BetaKey")
+            .or_else(|| st.str_at("MountedConfig/BetaKey"))
+            .unwrap_or_default()
+            .to_string(),
     })
 }

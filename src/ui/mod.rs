@@ -1,0 +1,417 @@
+mod art;
+mod theme;
+mod views;
+
+use crate::backend::{self, Cmd, Event, Handle};
+use crate::depot::install::Progress;
+use crate::library::{self, Cache, Game};
+use crate::local::SteamInstall;
+use crate::net::auth::GuardPrompt;
+use crate::settings::{Filter, Settings, Sort};
+use art::Art;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+pub fn run() -> anyhow::Result<()> {
+    let settings = Settings::load();
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("kettle")
+            .with_app_id("kettle")
+            .with_inner_size([1280.0, 800.0])
+            .with_min_inner_size([640.0, 420.0]),
+        multisampling: 0,
+        depth_buffer: 0,
+        stencil_buffer: 0,
+        renderer: eframe::Renderer::Glow,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "kettle",
+        options,
+        Box::new(move |cc| Ok(Box::new(KettleApp::new(&cc.egui_ctx, settings)))),
+    )
+    .map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Library,
+    Downloads,
+}
+
+pub struct DownloadUi {
+    pub progress: Arc<Progress>,
+    pub sample: (Instant, u64),
+    pub speed: f64,
+    pub error: Option<String>,
+    pub finished: bool,
+}
+
+pub struct LoginForm {
+    pub open: bool,
+    pub account: String,
+    pub password: String,
+    pub busy: bool,
+    pub qr: Option<(String, Vec<bool>, usize)>,
+}
+
+pub struct KettleApp {
+    backend: Handle,
+    steam: Option<SteamInstall>,
+    games: Vec<Game>,
+    visible: Vec<usize>,
+    dirty: bool,
+    view: View,
+    settings: Settings,
+    search: String,
+    focus_search: bool,
+    selected: Option<u32>,
+    keyboard_moved: bool,
+    columns: usize,
+    art: Art,
+    account: Option<(String, u64)>,
+    status: String,
+    toasts: Vec<(String, bool, Instant)>,
+    login: LoginForm,
+    guard: Option<GuardPrompt>,
+    guard_code: String,
+    downloads: HashMap<u32, DownloadUi>,
+    queue: Vec<u32>,
+    confirm_uninstall: Option<u32>,
+    show_settings: bool,
+}
+
+impl KettleApp {
+    fn new(ctx: &egui::Context, settings: Settings) -> Self {
+        ctx.set_theme(egui::Theme::Dark);
+        theme::apply(ctx);
+        let steam = SteamInstall::discover();
+        let games = library::build(steam.as_ref(), &Cache::load(), None);
+        let waker_ctx = ctx.clone();
+        let backend = backend::spawn(Arc::new(move || waker_ctx.request_repaint()));
+        let art = Art::new(ctx, steam.as_ref().map(|s| s.root.clone()));
+        Self {
+            backend,
+            steam,
+            games,
+            visible: Vec::new(),
+            dirty: true,
+            view: View::Library,
+            settings,
+            search: String::new(),
+            focus_search: false,
+            selected: None,
+            keyboard_moved: false,
+            columns: 1,
+            art,
+            account: None,
+            status: "Connecting".into(),
+            toasts: Vec::new(),
+            login: LoginForm {
+                open: false,
+                account: String::new(),
+                password: String::new(),
+                busy: false,
+                qr: None,
+            },
+            guard: None,
+            guard_code: String::new(),
+            downloads: HashMap::new(),
+            queue: Vec::new(),
+            confirm_uninstall: None,
+            show_settings: false,
+        }
+    }
+
+    fn send(&self, cmd: Cmd) {
+        let _ = self.backend.cmd.send(cmd);
+    }
+
+    fn toast(&mut self, msg: impl Into<String>, error: bool) {
+        self.toasts.push((msg.into(), error, Instant::now()));
+        if self.toasts.len() > 4 {
+            self.toasts.remove(0);
+        }
+    }
+
+    fn drain_events(&mut self) {
+        while let Ok(ev) = self.backend.events.try_recv() {
+            match ev {
+                Event::Status(s) => self.status = s,
+                Event::Error(e) => {
+                    self.login.busy = false;
+                    self.toast(e, true);
+                }
+                Event::Qr(url) => self.login.qr = qr_modules(&url).map(|(m, w)| (url, m, w)),
+                Event::Guard(p) => {
+                    self.guard_code.clear();
+                    self.guard = Some(p);
+                }
+                Event::SignedIn { account, steam_id } => {
+                    self.account = Some((account, steam_id));
+                    self.login = LoginForm { open: false, account: String::new(), password: String::new(), busy: false, qr: None };
+                    self.guard = None;
+                    self.send(Cmd::CancelQr);
+                }
+                Event::SignedOut => self.account = None,
+                Event::Library(games) => {
+                    self.games = games;
+                    self.steam = SteamInstall::discover();
+                    self.dirty = true;
+                }
+                Event::Queue(q) => self.queue = q,
+                Event::DownloadStarted { appid, progress } => {
+                    self.downloads.insert(
+                        appid,
+                        DownloadUi { progress, sample: (Instant::now(), 0), speed: 0.0, error: None, finished: false },
+                    );
+                }
+                Event::DownloadFinished { appid, error } => {
+                    let name = self.name_of(appid);
+                    match &error {
+                        Some(e) if e.contains("cancelled") => {
+                            self.downloads.remove(&appid);
+                        }
+                        Some(e) => self.toast(format!("{name}: {e}"), true),
+                        None => self.toast(format!("{name} is ready to play"), false),
+                    }
+                    if let Some(d) = self.downloads.get_mut(&appid) {
+                        d.finished = true;
+                        d.error = error;
+                    }
+                }
+            }
+        }
+    }
+
+    fn name_of(&self, appid: u32) -> String {
+        self.games
+            .iter()
+            .find(|g| g.appid == appid)
+            .map_or_else(|| appid.to_string(), |g| g.name.clone())
+    }
+
+    fn game(&self, appid: u32) -> Option<&Game> {
+        self.games.iter().find(|g| g.appid == appid)
+    }
+
+    fn active_download(&self) -> Option<(u32, &DownloadUi)> {
+        self.downloads
+            .iter()
+            .find(|(_, d)| !d.finished)
+            .map(|(a, d)| (*a, d))
+    }
+
+    fn update_speeds(&mut self) {
+        for d in self.downloads.values_mut().filter(|d| !d.finished) {
+            let now = Instant::now();
+            let bytes = d.progress.downloaded.load(Ordering::Relaxed);
+            let dt = now.duration_since(d.sample.0).as_secs_f64();
+            if dt >= 0.5 {
+                let rate = (bytes.saturating_sub(d.sample.1)) as f64 / dt;
+                d.speed = if d.speed == 0.0 { rate } else { d.speed * 0.6 + rate * 0.4 };
+                d.sample = (now, bytes);
+            }
+        }
+    }
+
+    /// Recomputes the filtered, sorted index list only when its inputs change.
+    fn refilter(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        self.dirty = false;
+        let needle = self.search.to_lowercase();
+        let mut idx: Vec<usize> = self
+            .games
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| match self.settings.filter {
+                Filter::All => true,
+                Filter::Installed => g.installed.is_some(),
+                Filter::Updates => g.update_available(),
+                Filter::NotInstalled => g.installed.is_none(),
+            })
+            .filter(|(_, g)| needle.is_empty() || g.name.to_lowercase().contains(&needle) || g.appid.to_string() == needle)
+            .map(|(i, _)| i)
+            .collect();
+        let games = &self.games;
+        match self.settings.sort {
+            Sort::Name => {}
+            Sort::LastPlayed => idx.sort_by_key(|&i| std::cmp::Reverse(games[i].stats.last_played)),
+            Sort::Playtime => idx.sort_by_key(|&i| std::cmp::Reverse(games[i].stats.playtime_minutes)),
+            Sort::Size => idx.sort_by_key(|&i| std::cmp::Reverse(games[i].installed.as_ref().map_or(0, |a| a.size_on_disk))),
+        }
+        self.visible = idx;
+        if self.selected.is_none_or(|s| !self.visible.iter().any(|&i| self.games[i].appid == s)) {
+            self.selected = self.visible.first().map(|&i| self.games[i].appid);
+        }
+    }
+
+    fn install_library(&self) -> Option<std::path::PathBuf> {
+        let steam = self.steam.as_ref()?;
+        self.settings
+            .install_library
+            .clone()
+            .filter(|l| steam.libraries.contains(l))
+            .or_else(|| steam.libraries.first().cloned())
+    }
+
+    fn primary_action(&mut self, appid: u32) {
+        let Some(game) = self.game(appid).cloned() else { return };
+        let downloading = self.downloads.get(&appid).is_some_and(|d| !d.finished) || self.queue.contains(&appid);
+        if downloading {
+            return;
+        }
+        match &game.installed {
+            Some(_) if !game.update_available() => self.play(&game),
+            _ => self.install(appid),
+        }
+    }
+
+    fn play(&mut self, game: &Game) {
+        let Some(steam) = &self.steam else {
+            return self.toast("Steam is not installed", true);
+        };
+        match crate::launch::launch(steam, game, self.settings.launch_mode) {
+            Ok(()) => self.toast(format!("Starting {}", game.name), false),
+            Err(e) => self.toast(format!("Could not start {}: {e:#}", game.name), true),
+        }
+    }
+
+    fn install(&mut self, appid: u32) {
+        if self.account.is_none() {
+            self.login.open = true;
+            self.send(Cmd::StartQr);
+            return;
+        }
+        let Some(library) = self.install_library() else {
+            return self.toast("No Steam library folder found", true);
+        };
+        self.downloads.remove(&appid);
+        self.send(Cmd::Install { appid, library, prefer_native: self.settings.prefer_native });
+    }
+
+    fn modal_open(&self) -> bool {
+        self.login.open || self.guard.is_some() || self.confirm_uninstall.is_some() || self.show_settings
+    }
+
+    fn handle_keys(&mut self, ctx: &egui::Context) {
+        if self.modal_open() {
+            return;
+        }
+        let search_id = egui::Id::unique("search");
+        let focused = ctx.memory(|m| m.focused());
+        if focused.is_some_and(|f| f != search_id) {
+            return;
+        }
+        let typing = ctx.memory(|m| m.has_focus(egui::Id::unique("search")));
+        let (left, right, up, down, enter, slash, find) = ctx.input(|i| {
+            (
+                i.key_pressed(egui::Key::ArrowLeft),
+                i.key_pressed(egui::Key::ArrowRight),
+                i.key_pressed(egui::Key::ArrowUp),
+                i.key_pressed(egui::Key::ArrowDown),
+                i.key_pressed(egui::Key::Enter),
+                i.key_pressed(egui::Key::Slash),
+                i.modifiers.command && i.key_pressed(egui::Key::F),
+            )
+        });
+        if (slash && !typing) || find {
+            self.focus_search = true;
+            self.view = View::Library;
+            return;
+        }
+        if self.view != View::Library || self.visible.is_empty() {
+            return;
+        }
+        let pos = self
+            .selected
+            .and_then(|s| self.visible.iter().position(|&i| self.games[i].appid == s))
+            .unwrap_or(0) as isize;
+        let cols = self.columns.max(1) as isize;
+        let delta = match (left && !typing, right && !typing, up, down) {
+            (true, ..) => -1,
+            (_, true, ..) => 1,
+            (_, _, true, _) => -cols,
+            (.., true) => cols,
+            _ => 0,
+        };
+        if delta != 0 {
+            let next = (pos + delta).clamp(0, self.visible.len() as isize - 1) as usize;
+            self.selected = Some(self.games[self.visible[next]].appid);
+            self.keyboard_moved = true;
+        }
+        if enter
+            && let Some(s) = self.selected
+        {
+            self.primary_action(s);
+        }
+    }
+
+    fn apply_scale(&mut self, ctx: &egui::Context) {
+        let want = if self.settings.ui_scale > 0.0 { self.settings.ui_scale } else { 1.0 };
+        if (ctx.zoom_factor() - want).abs() > 0.001 {
+            ctx.set_zoom_factor(want);
+        }
+    }
+}
+
+impl eframe::App for KettleApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.drain_events();
+        self.update_speeds();
+        self.apply_scale(ctx);
+        self.toasts.retain(|(_, error, at)| at.elapsed() < Duration::from_secs(if *error { 9 } else { 4 }));
+        if self.active_download().is_some() || !self.toasts.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+        if self.downloads.values().any(|d| d.finished && d.error.is_none())
+            && self.downloads.len() > 8
+        {
+            self.downloads.retain(|_, d| !d.finished || d.error.is_some());
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.art.begin_frame(&ctx);
+        self.handle_keys(&ctx);
+        self.refilter();
+        views::top_bar(self, ui);
+        views::status_bar(self, ui);
+        match self.view {
+            View::Library => {
+                views::details_panel(self, ui);
+                views::grid(self, ui);
+            }
+            View::Downloads => views::downloads(self, ui),
+        }
+        views::login_modal(self, &ctx);
+        views::guard_modal(self, &ctx);
+        views::uninstall_modal(self, &ctx);
+        views::settings_modal(self, &ctx);
+        views::toasts(self, &ctx);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.settings.save();
+        for d in self.downloads.values() {
+            d.progress.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+fn qr_modules(url: &str) -> Option<(Vec<bool>, usize)> {
+    let code = qrcode::QrCode::new(url.as_bytes()).ok()?;
+    let width = code.width();
+    let modules = code
+        .to_colors()
+        .into_iter()
+        .map(|c| c == qrcode::Color::Dark)
+        .collect();
+    Some((modules, width))
+}

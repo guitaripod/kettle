@@ -34,6 +34,15 @@ pub fn run(args: &[String]) -> Result<()> {
             let os = args.get(3).cloned().unwrap_or_else(|| "linux".into());
             rt.block_on(install_cmd(appid, library, &os))?;
         }
+        Some("launch-cmd") => {
+            let appid: u32 = args.get(1).context("usage: launch-cmd <appid>")?.parse()?;
+            let steam = SteamInstall::discover().context("no Steam install found")?;
+            let games = crate::library::build(Some(&steam), &crate::library::Cache::load(), None);
+            let game = games.iter().find(|g| g.appid == appid).context("not in library")?;
+            let cmd = crate::launch::direct_command(&steam, game)?;
+            println!("cwd {}", cmd.get_current_dir().map(|p| p.display().to_string()).unwrap_or_default());
+            println!("{} {:?}", cmd.get_program().to_string_lossy(), cmd.get_args().collect::<Vec<_>>());
+        }
         Some("qr") => {
             rt.block_on(async {
                 let qr = net::auth::QrLogin::begin().await?;
