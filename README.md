@@ -40,7 +40,7 @@ kettle pics <appid>...        # dump product info
 ## Limits
 
 - Games that use Steamworks (DRM, achievements, multiplayer) still need the Steam client running in the background; kettle starts it silently when you launch through Steam.
-- When Steam is already running, it picks up games kettle installed after it restarts.
+- Steam reads appmanifests at startup, so a game kettle installs while Steam runs may only show up in Steam after a Steam restart.
 - No store, friends, chat, Workshop, family sharing or password-protected betas yet.
 
 ## License
