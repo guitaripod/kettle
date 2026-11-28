@@ -1,0 +1,48 @@
+# kettle
+
+A lean, native Steam library client for Linux, written in Rust. I built it because the official client's web UI crawls on the Steam Deck's desktop mode. kettle opens instantly, idles at 0% CPU and draws with OpenGL through egui.
+
+## What it does
+
+- **Library**: every game you own plus everything installed in your Steam library folders, with covers, hero art, playtime, last played, size, Deck rating and update state. It reads Steam's own cache first, so it works offline and starts with no network.
+- **Downloads**: its own depot downloader talks to Steam's content servers directly. It installs, updates, verifies and repairs games, resumes interrupted downloads, reuses unchanged chunks on updates, and respects beta branches. Installs land in your normal Steam library folders with a standard `appmanifest`, so the official client sees them too.
+- **Launch**: through Steam (overlay, cloud saves, Steam Input), or directly with the same Proton, Steam Linux Runtime and launch options Steam would use, without the Steam UI.
+- **Sign in**: scan a QR code with the Steam Mobile App, or use account name and password with Steam Guard. kettle stores only Steam's refresh token (`~/.local/share/kettle/session.json`, mode 600), never the password.
+
+## Install
+
+```sh
+scripts/install.sh
+```
+
+That builds a release binary into `~/.cargo/bin/kettle` and adds a desktop entry. For the Steam Deck or any older distro, `PORTABLE=1 BIN_DIR=~/.local/bin scripts/install.sh` builds against glibc 2.35 with `cargo zigbuild`.
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| Arrows | Move through the library |
+| Enter | Play, install or update the selected game |
+| `/` or Ctrl+F | Search |
+| Esc | Clear the search |
+
+On the Deck, Steam's desktop controller layout maps the D-pad to arrows and A to Enter, so the whole library works from the controller.
+
+## Command line
+
+```sh
+kettle installed              # list installed apps
+kettle install <appid> [library] [linux|windows]
+kettle launch-cmd <appid>     # print the direct launch command
+kettle pics <appid>...        # dump product info
+```
+
+## Limits
+
+- Games that use Steamworks (DRM, achievements, multiplayer) still need the Steam client running in the background; kettle starts it silently when you launch through Steam.
+- When Steam is already running, it picks up games kettle installed after it restarts.
+- No store, friends, chat, Workshop, family sharing or password-protected betas yet.
+
+## License
+
+GPL-3.0

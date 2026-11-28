@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=kettle
+GenericName=Game Library
+Comment=A lean native Steam client
+Exec=kettle
+Icon=kettle
+Terminal=false
+Categories=Game;
+StartupWMClass=kettle
+Keywords=steam;games;library;proton;

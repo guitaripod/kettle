@@ -21,7 +21,8 @@ pub fn run() -> anyhow::Result<()> {
             .with_title("kettle")
             .with_app_id("kettle")
             .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([640.0, 420.0]),
+            .with_min_inner_size([640.0, 420.0])
+            .with_icon(window_icon()),
         multisampling: 0,
         depth_buffer: 0,
         stencil_buffer: 0,
@@ -403,6 +404,13 @@ impl eframe::App for KettleApp {
             d.progress.cancel.store(true, Ordering::Relaxed);
         }
     }
+}
+
+fn window_icon() -> egui::IconData {
+    let img = image::load_from_memory(include_bytes!("../../assets/kettle-128.png"))
+        .map(|i| i.to_rgba8())
+        .unwrap_or_default();
+    egui::IconData { width: img.width(), height: img.height(), rgba: img.into_raw() }
 }
 
 fn qr_modules(url: &str) -> Option<(Vec<bool>, usize)> {
