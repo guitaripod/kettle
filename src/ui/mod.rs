@@ -1,4 +1,4 @@
-mod art;
+pub(crate) mod art;
 mod theme;
 mod views;
 
@@ -83,16 +83,21 @@ pub struct KettleApp {
     queue: Vec<u32>,
     confirm_uninstall: Option<u32>,
     show_settings: bool,
+    traced: u8,
 }
 
 impl KettleApp {
     fn new(ctx: &egui::Context, settings: Settings) -> Self {
+        let games = library::build(SteamInstall::discover().as_ref(), &Cache::load(), None);
+        let waker_ctx = ctx.clone();
+        let backend = backend::spawn(Arc::new(move || waker_ctx.request_repaint()));
+        Self::with_backend(ctx, settings, backend, games)
+    }
+
+    fn with_backend(ctx: &egui::Context, settings: Settings, backend: Handle, games: Vec<Game>) -> Self {
         ctx.set_theme(egui::Theme::Dark);
         theme::apply(ctx);
         let steam = SteamInstall::discover();
-        let games = library::build(steam.as_ref(), &Cache::load(), None);
-        let waker_ctx = ctx.clone();
-        let backend = backend::spawn(Arc::new(move || waker_ctx.request_repaint()));
         let art = Art::new(ctx, steam.as_ref().map(|s| s.root.clone()));
         Self {
             backend,
@@ -124,6 +129,7 @@ impl KettleApp {
             queue: Vec::new(),
             confirm_uninstall: None,
             show_settings: false,
+            traced: 0,
         }
     }
 
@@ -236,7 +242,7 @@ impl KettleApp {
                 Filter::Updates => g.update_available(),
                 Filter::NotInstalled => g.installed.is_none(),
             })
-            .filter(|(_, g)| needle.is_empty() || g.name.to_lowercase().contains(&needle) || g.appid.to_string() == needle)
+            .filter(|(_, g)| needle.is_empty() || g.search_key.contains(&needle) || needle.parse() == Ok(g.appid))
             .map(|(i, _)| i)
             .collect();
         let games = &self.games;
@@ -361,8 +367,15 @@ impl KettleApp {
     }
 }
 
-impl eframe::App for KettleApp {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+impl KettleApp {
+    /// Builds the app around a given library with no network service, for benchmarks.
+    pub fn headless(ctx: &egui::Context, games: Vec<Game>, settings: Settings) -> Self {
+        let (cmd, _) = tokio::sync::mpsc::unbounded_channel();
+        let (_, events) = std::sync::mpsc::channel();
+        Self::with_backend(ctx, settings, Handle { cmd, events }, games)
+    }
+
+    pub fn tick(&mut self, ctx: &egui::Context) {
         self.drain_events();
         self.update_speeds();
         self.apply_scale(ctx);
@@ -377,7 +390,7 @@ impl eframe::App for KettleApp {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    pub fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.art.begin_frame(&ctx);
         self.handle_keys(&ctx);
@@ -396,6 +409,32 @@ impl eframe::App for KettleApp {
         views::uninstall_modal(self, &ctx);
         views::settings_modal(self, &ctx);
         views::toasts(self, &ctx);
+        self.trace_startup();
+    }
+
+    /// With `KETTLE_TRACE` set, prints when the first frame and the first full screen of covers land.
+    fn trace_startup(&mut self) {
+        if self.traced >= 2 || std::env::var_os("KETTLE_TRACE").is_none() {
+            return;
+        }
+        let since = crate::STARTED.get().map_or(0.0, |s| s.elapsed().as_secs_f64() * 1000.0);
+        if self.traced == 0 {
+            eprintln!("trace: first frame at {since:.1} ms");
+            self.traced = 1;
+        } else if self.art.pending() == 0 {
+            eprintln!("trace: covers on screen at {since:.1} ms");
+            self.traced = 2;
+        }
+    }
+}
+
+impl eframe::App for KettleApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.tick(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

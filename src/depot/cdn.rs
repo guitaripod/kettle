@@ -1,8 +1,7 @@
 use super::{Chunk, DepotKey, Manifest};
 use anyhow::{Context, Result, bail};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use steam_vent::{Connection, ConnectionTrait};
 use steam_vent_proto::steammessages_clientserver_2::{
     CMsgClientGetDepotDecryptionKey, CMsgClientGetDepotDecryptionKeyResponse,
@@ -12,16 +11,26 @@ use steam_vent_proto::steammessages_contentsystem_steamclient::{
     CContentServerDirectory_GetServersForSteamPipe_Request,
 };
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct Server {
     base: String,
+    stats: Mutex<Stats>,
 }
 
-/// A pool of Steam content servers with round-robin failover between them.
+#[derive(Debug, Default)]
+struct Stats {
+    rate: f64,
+    samples: u32,
+    inflight: u32,
+    failures: u32,
+}
+
+/// Content servers differ tenfold in speed, so each request goes to the server expected to finish it
+/// first: unmeasured servers get probed once, then traffic flows to fast servers in proportion to
+/// their measured rate, and slow or failing ones drop out.
 #[derive(Clone)]
 pub struct Cdn {
     servers: Arc<Vec<Server>>,
-    next: Arc<AtomicUsize>,
     http: reqwest::Client,
 }
 
@@ -40,7 +49,10 @@ impl Cdn {
             .filter(|s| s.allowed_app_ids.is_empty())
             .map(|s| {
                 let scheme = if s.https_support() == "mandatory" { "https" } else { "http" };
-                (s.weighted_load() as i32, Server { base: format!("{scheme}://{}", s.host()) })
+                (
+                    s.weighted_load() as i32,
+                    Server { base: format!("{scheme}://{}", s.host()), stats: Mutex::default() },
+                )
             })
             .collect();
         servers.sort_by_key(|(load, _)| *load);
@@ -53,29 +65,87 @@ impl Cdn {
             .timeout(Duration::from_secs(120))
             .pool_max_idle_per_host(32)
             .build()?;
-        Ok(Self {
-            servers: Arc::new(servers.into_iter().map(|(_, s)| s).collect()),
-            next: Arc::new(AtomicUsize::new(0)),
-            http,
-        })
+        Ok(Self { servers: Arc::new(servers.into_iter().map(|(_, s)| s).collect()), http })
+    }
+
+    pub fn hosts(&self) -> Vec<String> {
+        self.servers.iter().map(|s| s.base.clone()).collect()
+    }
+
+    pub async fn get_from(&self, base: &str, path: &str) -> Result<Vec<u8>> {
+        let res = self.http.get(format!("{base}/{path}")).send().await?.error_for_status()?;
+        Ok(res.bytes().await?.to_vec())
+    }
+
+    fn pick(&self, avoid: Option<usize>) -> usize {
+        let stats: Vec<_> = self.servers.iter().map(|s| s.stats.lock().unwrap()).collect();
+        let usable = |i: usize| Some(i) != avoid && stats[i].failures < 3;
+        if let Some(i) = (0..stats.len()).find(|&i| usable(i) && stats[i].samples == 0 && stats[i].inflight == 0) {
+            drop(stats);
+            self.servers[i].stats.lock().unwrap().inflight += 1;
+            return i;
+        }
+        let best = stats.iter().map(|s| s.rate).fold(0.0, f64::max);
+        let choice = (0..stats.len())
+            .filter(|&i| usable(i) && (stats[i].samples == 0 || stats[i].rate >= best * 0.15))
+            .min_by(|&a, &b| {
+                let wait = |i: usize| (stats[i].inflight as f64 + 1.0) / stats[i].rate.max(1.0);
+                wait(a).total_cmp(&wait(b))
+            })
+            .or_else(|| (0..stats.len()).find(|&i| Some(i) != avoid))
+            .unwrap_or(0);
+        drop(stats);
+        self.servers[choice].stats.lock().unwrap().inflight += 1;
+        choice
+    }
+
+    fn record(&self, idx: usize, outcome: Option<(usize, Duration)>) {
+        let mut st = self.servers[idx].stats.lock().unwrap();
+        st.inflight = st.inflight.saturating_sub(1);
+        match outcome {
+            Some((bytes, took)) => {
+                let rate = bytes as f64 / took.as_secs_f64().max(0.001);
+                st.rate = if st.samples == 0 { rate } else { st.rate * 0.8 + rate * 0.2 };
+                st.samples += 1;
+                st.failures = 0;
+            }
+            None => {
+                st.failures += 1;
+                st.rate *= 0.5;
+            }
+        }
     }
 
     async fn get(&self, path: &str) -> Result<Vec<u8>> {
         let mut last = None;
-        for _ in 0..self.servers.len().clamp(3, 8) {
-            let idx = self.next.fetch_add(1, Ordering::Relaxed) % self.servers.len();
+        let mut avoid = None;
+        for attempt in 0..self.servers.len().clamp(3, 6) {
+            let idx = self.pick(avoid);
             let url = format!("{}/{path}", self.servers[idx].base);
-            match self.http.get(&url).send().await.and_then(|r| r.error_for_status()) {
-                Ok(res) => match res.bytes().await {
-                    Ok(b) => return Ok(b.to_vec()),
-                    Err(e) => last = Some(anyhow::Error::from(e)),
-                },
+            let started = Instant::now();
+            let result = async {
+                let res = self.http.get(&url).send().await?.error_for_status()?;
+                Ok::<_, reqwest::Error>(res.bytes().await?)
+            }
+            .await;
+            match result {
+                Ok(b) => {
+                    self.record(idx, Some((b.len(), started.elapsed())));
+                    return Ok(b.to_vec());
+                }
                 Err(e) if e.status().is_some_and(|s| s.as_u16() == 404) => {
+                    self.record(idx, Some((0, started.elapsed())));
                     bail!("{url}: not found")
                 }
-                Err(e) => last = Some(e.into()),
+                Err(e) => {
+                    self.record(idx, None);
+                    last = Some(anyhow::Error::from(e));
+                    avoid = Some(idx);
+                }
             }
-            tokio::time::sleep(Duration::from_millis(250)).await;
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
         }
         Err(last.unwrap_or_else(|| anyhow::anyhow!("no content server answered")))
     }

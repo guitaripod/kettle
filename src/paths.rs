@@ -29,6 +29,10 @@ pub fn art() -> PathBuf {
     ensure(cache().join("art"))
 }
 
+pub fn thumbs() -> PathBuf {
+    ensure(cache().join("thumbs"))
+}
+
 pub fn session_file() -> PathBuf {
     data().join("session.json")
 }

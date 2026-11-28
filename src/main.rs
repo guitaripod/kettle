@@ -13,7 +13,11 @@ mod vdf;
 
 use anyhow::Result;
 
+/// When the process started, for the `KETTLE_TRACE` start-up timings.
+pub static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
 fn main() -> Result<()> {
+    STARTED.get_or_init(std::time::Instant::now);
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()

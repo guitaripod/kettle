@@ -13,7 +13,7 @@ xvfb=$!
 trap 'kill -9 $app $xvfb 2>/dev/null || true' EXIT
 for _ in $(seq 50); do [ -e "/tmp/.X11-unix/X$display" ] && break; sleep 0.1; done
 env -u WAYLAND_DISPLAY DISPLAY=":$display" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 \
-    "${KETTLE:-$(dirname "$0")/../target/release/kettle}" &
+    "${KETTLE:-$(dirname "$0")/../target/release/kettle}" 2> "${TRACE_LOG:-/dev/null}" &
 app=$!
 sleep "$secs"
 if [ -n "${KEYS:-}" ]; then

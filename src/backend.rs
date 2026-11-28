@@ -199,7 +199,7 @@ impl Service {
         if let Some(s) = &self.servers {
             return Ok(s.clone());
         }
-        let s = ServerList::discover().await?;
+        let s = crate::net::servers().await?;
         self.servers = Some(s.clone());
         Ok(s)
     }
@@ -223,7 +223,7 @@ impl Service {
                 }
             }
         }
-        self.conn = Some(Connection::anonymous(&servers).await?);
+        self.conn = Some(crate::net::handshake(&servers).await?.anonymous().await?);
         Ok(())
     }
 
@@ -378,7 +378,7 @@ impl Service {
                     }
                 })
             };
-            let servers = match ServerList::discover().await {
+            let servers = match crate::net::servers().await {
                 Ok(s) => s,
                 Err(e) => return emit(Event::Error(format!("{e:#}"))),
             };

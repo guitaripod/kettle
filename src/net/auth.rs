@@ -52,7 +52,9 @@ impl SavedSession {
     }
 
     pub async fn connect(&self, servers: &ServerList) -> Result<Connection> {
-        Connection::access(servers, &self.account, &self.refresh_token)
+        super::handshake(servers)
+            .await?
+            .access(&self.account, &self.refresh_token)
             .await
             .context("Steam rejected the saved session; sign in again")
     }

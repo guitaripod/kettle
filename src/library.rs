@@ -45,7 +45,11 @@ pub struct AppMeta {
 
 impl AppMeta {
     pub fn from_pics(appid: u32, change_number: u32, kv: &Kv) -> Self {
-        let common = |p: &str| kv.str_at(&format!("common/{p}")).unwrap_or_default().to_string();
+        let common = |p: &str| {
+            kv.str_at(&format!("common/{p}"))
+                .unwrap_or_default()
+                .to_string()
+        };
         let asset = |key: &str, fallback: &str| {
             kv.str_at(&format!("common/library_assets_full/{key}/image/english"))
                 .unwrap_or(fallback)
@@ -88,11 +92,19 @@ impl AppMeta {
                 .str_at("common/header_image/english")
                 .unwrap_or("header.jpg")
                 .to_string(),
-            developer: kv.str_at("extended/developer").unwrap_or_default().to_string(),
-            publisher: kv.str_at("extended/publisher").unwrap_or_default().to_string(),
+            developer: kv
+                .str_at("extended/developer")
+                .unwrap_or_default()
+                .to_string(),
+            publisher: kv
+                .str_at("extended/publisher")
+                .unwrap_or_default()
+                .to_string(),
             release: kv.u64_at("common/steam_release_date").unwrap_or(0),
             review: kv.u64_at("common/review_percentage").unwrap_or(0) as u32,
-            deck: kv.u64_at("common/steam_deck_compatibility/category").unwrap_or(0) as u32,
+            deck: kv
+                .u64_at("common/steam_deck_compatibility/category")
+                .unwrap_or(0) as u32,
             controller: common("controller_support"),
             public_build: kv.u64_at("depots/branches/public/buildid").unwrap_or(0),
             branches: kv
@@ -102,7 +114,10 @@ impl AppMeta {
                 .iter()
                 .filter_map(|(name, b)| Some((name.clone(), b.u64_at("buildid")?)))
                 .collect(),
-            install_dir: kv.str_at("config/installdir").unwrap_or_default().to_string(),
+            install_dir: kv
+                .str_at("config/installdir")
+                .unwrap_or_default()
+                .to_string(),
             launch,
             linux_tool,
         }
@@ -123,7 +138,8 @@ impl AppMeta {
 
     /// Whether the library shows this app; Steam hides DLC, configs and redistributables too.
     pub fn listed(&self) -> bool {
-        self.kind.is_empty() || matches!(self.kind.as_str(), "game" | "application" | "demo" | "beta")
+        self.kind.is_empty()
+            || matches!(self.kind.as_str(), "game" | "application" | "demo" | "beta")
     }
 }
 
@@ -132,6 +148,7 @@ pub struct Game {
     pub appid: u32,
     pub name: String,
     pub sort_key: String,
+    pub search_key: String,
     pub meta: Option<AppMeta>,
     pub installed: Option<InstalledApp>,
     pub stats: PlayStats,
@@ -181,7 +198,10 @@ impl Cache {
                 }
                 c
             })
-            .unwrap_or(Cache { version: CACHE_VERSION, ..Default::default() })
+            .unwrap_or(Cache {
+                version: CACHE_VERSION,
+                ..Default::default()
+            })
     }
 
     pub fn save(&self) {
@@ -198,7 +218,12 @@ impl Cache {
 /// Merges owned apps, local installs, playtime and cached metadata into the list the UI shows.
 pub fn build(steam: Option<&SteamInstall>, cache: &Cache, steam_id: Option<u64>) -> Vec<Game> {
     let installed: HashMap<u32, InstalledApp> = steam
-        .map(|s| s.installed_apps().into_iter().map(|a| (a.appid, a)).collect())
+        .map(|s| {
+            s.installed_apps()
+                .into_iter()
+                .map(|a| (a.appid, a))
+                .collect()
+        })
         .unwrap_or_default();
     let stats: HashMap<u32, PlayStats> = match (steam, steam_id.or_else(|| default_user(steam))) {
         (Some(s), Some(id)) => s.play_stats(id),
@@ -212,6 +237,7 @@ pub fn build(steam: Option<&SteamInstall>, cache: &Cache, steam_id: Option<u64>)
                 appid: o.appid,
                 name: o.name.clone(),
                 sort_key: String::new(),
+                search_key: String::new(),
                 meta: None,
                 installed: None,
                 stats: PlayStats {
@@ -226,6 +252,7 @@ pub fn build(steam: Option<&SteamInstall>, cache: &Cache, steam_id: Option<u64>)
             appid,
             name: app.name.clone(),
             sort_key: String::new(),
+            search_key: String::new(),
             meta: None,
             installed: None,
             stats: PlayStats::default(),
@@ -248,7 +275,8 @@ pub fn build(steam: Option<&SteamInstall>, cache: &Cache, steam_id: Option<u64>)
             {
                 g.name = m.name.clone();
             }
-            g.sort_key = sort_key(&g.name);
+            g.search_key = g.name.to_lowercase();
+            g.sort_key = sort_key(&g.search_key);
             g
         })
         .filter(|g| g.meta.as_ref().is_none_or(AppMeta::listed))
@@ -268,9 +296,8 @@ fn default_user(steam: Option<&SteamInstall>) -> Option<u64> {
 }
 
 /// Sorts the way Steam does: case-insensitive, leading "The " ignored.
-fn sort_key(name: &str) -> String {
-    let lower = name.to_lowercase();
-    lower.strip_prefix("the ").unwrap_or(&lower).to_string()
+fn sort_key(lower: &str) -> String {
+    lower.strip_prefix("the ").unwrap_or(lower).to_string()
 }
 
 pub fn art_url(appid: u32, asset: &str) -> String {
@@ -278,5 +305,7 @@ pub fn art_url(appid: u32, asset: &str) -> String {
 }
 
 pub fn art_cache_path(appid: u32, asset: &str) -> PathBuf {
-    paths::art().join(appid.to_string()).join(asset.replace('/', "_"))
+    paths::art()
+        .join(appid.to_string())
+        .join(asset.replace('/', "_"))
 }

@@ -24,6 +24,7 @@ pub fn apply(ctx: &egui::Context) {
     v.selection.bg_fill = ACCENT_DIM;
     v.selection.stroke = Stroke::new(1.0, ACCENT);
     v.window_corner_radius = CornerRadius::same(10);
+    v.text_cursor.blink = false;
     v.window_stroke = Stroke::new(1.0, RAISED);
     for w in [
         &mut v.widgets.inactive,
